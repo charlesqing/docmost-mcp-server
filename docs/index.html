@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>docmost-mcp-server — MCP server for self-hosted Docmost CE</title>
+  <meta name="description" content="Model Context Protocol server for self-hosted Docmost Community Edition. 56 tools, Streamable HTTP transport, and safety hardening for AI clients.">
+  <style>
+    :root {
+      --bg: #0d1117;
+      --bg-soft: #161b22;
+      --bg-card: #1c2128;
+      --border: #30363d;
+      --fg: #e6edf3;
+      --fg-muted: #9198a1;
+      --accent: #58a6ff;
+      --accent-dim: #1f6feb;
+      --green: #3fb950;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      line-height: 1.6;
+      font-size: 16px;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code { font-family: var(--mono); font-size: 0.9em; background: var(--bg-soft); border: 1px solid var(--border); border-radius: 5px; padding: 0.1em 0.4em; }
+    pre { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 16px; overflow-x: auto; margin: 0; }
+    pre code { background: none; border: none; padding: 0; font-size: 0.85em; line-height: 1.55; }
+    .wrap { max-width: 860px; margin: 0 auto; padding: 0 24px; }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(13,17,23,0.85);
+      backdrop-filter: blur(8px);
+      position: sticky; top: 0; z-index: 10;
+    }
+    header .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; }
+    .brand { font-weight: 700; font-size: 1.05rem; color: var(--fg); }
+    .brand span { color: var(--accent); }
+    nav a { margin-left: 20px; font-size: 0.9rem; color: var(--fg-muted); }
+    nav a:hover { color: var(--fg); text-decoration: none; }
+
+    .hero { padding: 72px 0 56px; text-align: center; border-bottom: 1px solid var(--border); }
+    .badge {
+      display: inline-block; font-size: 0.78rem; color: var(--green);
+      border: 1px solid rgba(63,185,80,0.4); border-radius: 999px;
+      padding: 3px 12px; margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(2rem, 5vw, 3rem); margin: 0 0 12px; letter-spacing: -0.02em; }
+    .hero p.lede { font-size: 1.15rem; color: var(--fg-muted); max-width: 660px; margin: 0 auto 28px; }
+    .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+    .btn {
+      display: inline-block; padding: 10px 20px; border-radius: 8px;
+      font-weight: 600; font-size: 0.92rem; border: 1px solid var(--border);
+      color: var(--fg); background: var(--bg-card);
+    }
+    .btn.primary { background: var(--accent-dim); border-color: var(--accent-dim); color: #fff; }
+    .btn:hover { text-decoration: none; filter: brightness(1.15); }
+
+    section { padding: 48px 0; border-bottom: 1px solid var(--border); }
+    h2 { font-size: 1.5rem; margin: 0 0 8px; letter-spacing: -0.01em; }
+    h2 .hash { color: var(--accent); margin-right: 6px; }
+    .sub { color: var(--fg-muted); margin: 0 0 24px; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+    .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 20px; }
+    .card h3 { margin: 0 0 6px; font-size: 1.02rem; }
+    .card p { margin: 0; color: var(--fg-muted); font-size: 0.9rem; }
+
+    .steps { counter-reset: step; list-style: none; padding: 0; margin: 0; }
+    .steps li { position: relative; padding-left: 44px; margin-bottom: 22px; }
+    .steps li::before {
+      counter-increment: step; content: counter(step);
+      position: absolute; left: 0; top: 2px;
+      width: 28px; height: 28px; border-radius: 50%;
+      background: var(--accent-dim); color: #fff;
+      display: grid; place-items: center; font-size: 0.85rem; font-weight: 700;
+    }
+    .steps h3 { margin: 0 0 6px; font-size: 1rem; }
+    .steps p { margin: 8px 0 0; color: var(--fg-muted); font-size: 0.92rem; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--fg-muted); font-weight: 600; }
+    td code { white-space: nowrap; }
+
+    .tools { columns: 2; column-gap: 32px; }
+    .tools .group { break-inside: avoid; margin-bottom: 20px; }
+    .tools h3 { font-size: 0.95rem; margin: 0 0 6px; color: var(--accent); }
+    .tools p { margin: 0; color: var(--fg-muted); font-size: 0.86rem; }
+
+    .note {
+      border-left: 3px solid var(--accent); background: var(--bg-soft);
+      padding: 12px 16px; border-radius: 0 8px 8px 0; color: var(--fg-muted); font-size: 0.9rem;
+    }
+    .note strong { color: var(--fg); }
+
+    footer { padding: 32px 0 48px; color: var(--fg-muted); font-size: 0.85rem; text-align: center; }
+    footer a { color: var(--fg-muted); }
+    @media (max-width: 600px) {
+      .hero { padding: 48px 0 40px; }
+      .tools { columns: 1; }
+      nav a { margin-left: 12px; font-size: 0.82rem; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="brand">docmost<span>-mcp-server</span></div>
+      <nav>
+        <a href="#install">Install</a>
+        <a href="#safety">Safety</a>
+        <a href="#http">HTTP</a>
+        <a href="#tools">Tools</a>
+        <a href="https://github.com/charlesqing/docmost-mcp-server">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <section class="hero">
+      <span class="badge">Community Edition &middot; MIT &middot; v0.1.0</span>
+      <h1>docmost-mcp-server</h1>
+      <p class="lede">
+        Model Context Protocol server for self-hosted Docmost Community Edition.
+        Search, read, write and organize your CE wiki from Cursor, Claude, or any MCP client — without an Enterprise license.
+      </p>
+      <div class="cta">
+        <a class="btn primary" href="#install">Get started</a>
+        <a class="btn" href="https://github.com/charlesqing/docmost-mcp-server">View on GitHub</a>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="hash">#</span>Why this fork</h2>
+      <p class="sub">
+        A fork of <a href="https://github.com/dilruwanm/docmost-community-mcp">dilruwanm/docmost-community-mcp</a>, adding safety hardening, a Streamable HTTP transport, and v0.98 tools while staying dependency-light.
+      </p>
+      <div class="grid">
+        <div class="card">
+          <h3>56 tools</h3>
+          <p>Pages, spaces, comments, search, attachments, labels, favorites, members and admin — one tool set for the whole wiki.</p>
+        </div>
+        <div class="card">
+          <h3>Safety by default</h3>
+          <p>Untrusted-content envelopes, write verification, markdown-loss hints, busy-page protection and dry runs. Zero new runtime dependencies.</p>
+        </div>
+        <div class="card">
+          <h3>Two transports</h3>
+          <p>stdio by default, plus opt-in Streamable HTTP with stateful sessions, Bearer auth and a Host allowlist.</p>
+        </div>
+        <div class="card">
+          <h3>No Enterprise license</h3>
+          <p>Talks to the same internal HTTP API the Docmost web app uses. No Docmost database access, no OAuth server, no fork of Docmost itself.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <h2><span class="hash">#</span>Install</h2>
+      <ol class="steps">
+        <li>
+          <h3>Run with npx</h3>
+          <p>Distributed from GitHub, not npm. Node 20+ required.</p>
+          <pre><code>npx -y github:charlesqing/docmost-mcp-server</code></pre>
+        </li>
+        <li>
+          <h3>Configure your MCP client</h3>
+          <p>Add to <code>.cursor/mcp.json</code> or your Claude config:</p>
+          <pre><code>{
+  "mcpServers": {
+    "docmost": {
+      "command": "npx",
+      "args": ["-y", "github:charlesqing/docmost-mcp-server"],
+      "env": {
+        "DOCMOST_URL": "https://docs.example.com",
+        "DOCMOST_EMAIL": "you@example.com",
+        "DOCMOST_PASSWORD": "your-password"
+      }
+    }
+  }
+}</code></pre>
+        </li>
+        <li>
+          <h3>Or clone and build</h3>
+          <pre><code>git clone https://github.com/charlesqing/docmost-mcp-server.git
+cd docmost-mcp-server
+npm install       # prepare script compiles TypeScript into dist/
+npm run build</code></pre>
+        </li>
+      </ol>
+      <p class="note">
+        <strong>Write support:</strong> Docmost <strong>v0.80.1+</strong> is required for body writes (v0.80.1 fixed CVE-2026-48073). Latest verified target is <strong>v0.98.0 CE</strong>. Older instances remain readable and searchable.
+      </p>
+    </section>
+
+    <section id="safety">
+      <h2><span class="hash">#</span>Safety features</h2>
+      <p class="sub">All enabled by default; each has an opt-out variable. See the <a href="https://github.com/charlesqing/docmost-mcp-server#environment">environment table</a> for details.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Untrusted content</h3>
+          <p>Page bodies, comments and search snippets are wrapped in an envelope and escaped, so wiki text is treated as data, never instructions.</p>
+        </div>
+        <div class="card">
+          <h3>Write verification</h3>
+          <p>Every body write is confirmed by re-reading the page — a 200 alone is not trusted.</p>
+        </div>
+        <div class="card">
+          <h3>Markdown-loss hint</h3>
+          <p><code>get_page</code> reports when the Markdown view drops tables, callouts, mentions or colours, so you can switch to <code>format: "json"</code>.</p>
+        </div>
+        <div class="card">
+          <h3>Busy-page protection</h3>
+          <p>A full <code>replace</code> is refused if someone else saved the page in the last 60 seconds.</p>
+        </div>
+        <div class="card">
+          <h3>Dry runs</h3>
+          <p>Pass <code>dry_run: true</code> to <code>update_page</code> or <code>edit_page</code> to preview changes without writing.</p>
+        </div>
+        <div class="card">
+          <h3>Local file safety</h3>
+          <p>Attachment uploads require absolute paths under safe roots, reject symlinks and cap files at 20 MiB.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="http">
+      <h2><span class="hash">#</span>Streamable HTTP</h2>
+      <p class="sub">Set <code>DOCMOST_TRANSPORT=http</code> to serve the same tools at <code>/mcp</code> (default <code>127.0.0.1:3001</code>). stdio stays the default.</p>
+      <pre><code>DOCMOST_URL=http://127.0.0.1:3000 \
+DOCMOST_EMAIL=admin@example.com DOCMOST_PASSWORD=secret \
+DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
+node dist/index.js</code></pre>
+      <p class="sub" style="margin-top:20px">
+        Stateful sessions get an <code>mcp-session-id</code> header and a 30-minute idle TTL.
+        <code>GET /healthz</code> is unauthenticated for liveness probes; <code>DELETE /mcp</code> ends a session.
+        Set <code>DOCMOST_HTTP_TOKEN</code> <strong>before</strong> exposing the endpoint beyond loopback.
+      </p>
+    </section>
+
+    <section id="tools">
+      <h2><span class="hash">#</span>Tools at a glance</h2>
+      <p class="sub">56 tools, 6 prompts and 2 resources. Full descriptions live in the <a href="https://github.com/charlesqing/docmost-mcp-server#what-you-get">README</a>.</p>
+      <div class="tools">
+        <div class="group">
+          <h3>Pages (21)</h3>
+          <p>search, get, create, update, edit, list, tree, duplicate, copy, move, delete, restore, trash, history, breadcrumbs, backlinks, export</p>
+        </div>
+        <div class="group">
+          <h3>Spaces (10)</h3>
+          <p>list, get, create, update, delete, export, archive, unarchive, set homepage, health check</p>
+        </div>
+        <div class="group">
+          <h3>Comments (5)</h3>
+          <p>get, create, update, resolve, delete</p>
+        </div>
+        <div class="group">
+          <h3>Search &amp; people (8)</h3>
+          <p>attachment search, suggest, members, current user, workspace info, my profile, update profile, recent pages</p>
+        </div>
+        <div class="group">
+          <h3>Files, labels &amp; access (9)</h3>
+          <p>upload, attachment info, page labels, space members and roles</p>
+        </div>
+        <div class="group">
+          <h3>Favorites (3)</h3>
+          <p>list, add, remove</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="hash">#</span>Project links</h2>
+      <div class="grid">
+        <div class="card"><h3><a href="https://github.com/charlesqing/docmost-mcp-server">GitHub repository</a></h3><p>Source, issues and discussions.</p></div>
+        <div class="card"><h3><a href="https://github.com/charlesqing/docmost-mcp-server/blob/main/README.md">Full README</a></h3><p>Complete setup, configuration and design notes.</p></div>
+        <div class="card"><h3><a href="https://github.com/charlesqing/docmost-mcp-server/blob/main/CHANGELOG.md">Changelog</a></h3><p>Keep a Changelog format, semantic versioning.</p></div>
+        <div class="card"><h3><a href="https://github.com/charlesqing/docmost-mcp-server/releases">Releases</a></h3><p>Tagged versions and source archives.</p></div>
+      </div>
+    </section>
+  </div>
+
+  <footer>
+    <div class="wrap">
+      Fork of <a href="https://github.com/dilruwanm/docmost-community-mcp">dilruwanm/docmost-community-mcp</a>, maintained by <a href="https://github.com/charlesqing">charlesqing</a>.
+      MIT licensed. Not affiliated with Docmost.
+    </div>
+  </footer>
+</body>
+</html>

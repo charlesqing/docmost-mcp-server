@@ -1,5 +1,7 @@
 # docmost-mcp-server
 
+[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-2ea44f)](https://charlesqing.github.io/docmost-mcp-server/)
+
 Model Context Protocol server for self-hosted [Docmost](https://docmost.com) **Community / Open Source Edition**.
 
 > **Fork notice:** This project is a fork of [dilruwanm/docmost-community-mcp](https://github.com/dilruwanm/docmost-community-mcp), developed and maintained by [charlesqing](https://github.com/charlesqing) at [charlesqing/docmost-mcp-server](https://github.com/charlesqing/docmost-mcp-server). It builds on the upstream MCP tool set and adds safety hardening (untrusted-content envelope, write-verification, markdown-loss hints, busy-page protection, `dry_run`) plus a Streamable HTTP transport, while staying dependency-light. Credit for the original design and implementation goes to the upstream authors; see [LICENSE](LICENSE) and [CHANGELOG](CHANGELOG.md).
