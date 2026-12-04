@@ -3,9 +3,9 @@ import { DocmostClient } from "./client.js";
 import type { DocmostConfig } from "./config.js";
 import { registerTools } from "./tools.js";
 import { registerPromptsAndResources } from "./prompts.js";
+import { PACKAGE_VERSION } from "./version.js";
 
-/** Kept in one place so stdio and Streamable HTTP report the same version. */
-export const PACKAGE_VERSION = "1.1.0";
+export { PACKAGE_VERSION };
 
 /**
  * Build an isolated MCP server. Each Streamable HTTP session calls this once,

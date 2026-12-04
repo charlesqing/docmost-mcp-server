@@ -5,6 +5,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-04
+
+### Security
+
+- **`export_page`/`export_space` confine `output_path` to the working/temp roots.** The export write previously accepted any absolute path; now it applies the same checks as `upload_attachment`: absolute path required, symlink targets resolved and refused outside the server working directory or OS temp directory. Page content can carry injection instructions, so a caller-supplied path must never reach arbitrary files.
+- **Heading sections get the untrusted-content envelope.** `get_page` with `heading` returned raw Markdown without the `<docmost-untrusted-content>` wrapper that full bodies, comments and search snippets already carry. The section is page content and is now wrapped too (`outline` output has no body text and stays unwrapped).
+- **Every Docmost API call now has a deadline.** Requests previously had no timeout, so a hung Docmost would wedge the MCP session indefinitely. Reads/writes time out after 30s, uploads and exports after 120s; `DOCMOST_API_TIMEOUT_MS` overrides the short window (minimum 1000ms). Timeouts surface as a clear `Docmost API request timed out` error instead of a silent hang.
+
+### Changed
+
+- **Version reported from one source.** The MCP handshake version and the `User-Agent` now come from `package.json` (new `src/version.ts`); they previously hardcoded a stale `1.1.0` while the package was `0.1.0`.
+
+### Performance
+
+- `outline()` is now single-pass: each block renders once and heading offsets are prefix-summed (previously every heading re-rendered the whole page, O(n²) on large pages).
+- The `markdown_loses` probe on `get_page` is memoized per page revision (`<pageId>|<updatedAt>`), so re-reading an unchanged page no longer doubles its transfer.
+- Slug resolutions are cached (`resolveSpaceId`/`resolvePageId`), removing a lookup round trip from every slug-based call, and `resolveSpaceId` now paginates through all spaces so slugs beyond the first 100 resolve correctly.
+- `check_space_health` body fetches and `get_page_tree` subtree walks run through a bounded concurrency pool (8) instead of one request at a time.
+- `.env.example` now lists all documented environment variables, including the advanced ones (`DOCMOST_READ_ONLY`, `DOCMOST_SESSION_PATH`, `DOCMOST_BUSY_WINDOW_MS`, `DOCMOST_HTTP_JSON_RESPONSE`, `DOCMOST_HTTP_MAX_SESSIONS`, `DOCMOST_HTTP_SESSION_TTL_MS`, `DOCMOST_AUTH_TOKEN`, `DOCMOST_API_TIMEOUT_MS`).
+
 ## [0.1.0] - 2026-11-29
 
 ### Fork notice
@@ -89,6 +109,7 @@ The tool list is essentially unchanged in size: the MCP SDK adds about 2.1 KB of
 
 - Initial public release: MCP server for self-hosted Docmost Community Edition with page, space, comment, search, attachment, label and space-member tools.
 
+[0.1.1]: https://github.com/charlesqing/docmost-mcp-server/releases/tag/v0.1.1
 [0.1.0]: https://github.com/charlesqing/docmost-mcp-server/releases/tag/v0.1.0
 [1.1.0]: https://github.com/dilruwanm/docmost-community-mcp/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/dilruwanm/docmost-community-mcp/compare/v1.0.0...v1.0.1

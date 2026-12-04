@@ -301,18 +301,18 @@ function headingLevel(node: Json): number {
 
 // shortcut: only top-level headings count as sections, not ones inside callouts or tables; upgrade if agents need them
 // offset is the heading's character position in proseMirrorToMarkdown(doc), so get_page can page to it.
+// Single pass: each block is rendered once and offsets are prefix-summed (the full document
+// renders each block independently and joins them with "\n\n"), so this is O(n) blocks.
 export function outline(doc: Json): Heading[] {
   const blocks = topLevel(doc);
   const found: Heading[] = [];
+  let offset = 0;
   blocks.forEach((node, i) => {
-    if (headingLevel(node)) {
-      const before = proseMirrorToMarkdown({ type: "doc", content: blocks.slice(0, i) });
-      found.push({
-        level: headingLevel(node),
-        text: nodeText(node).trim(),
-        offset: i === 0 ? 0 : before.length + 2,
-      });
+    const level = headingLevel(node);
+    if (level) {
+      found.push({ level, text: nodeText(node).trim(), offset: i === 0 ? 0 : offset });
     }
+    offset += renderPm(node).length + 2;
   });
   return found;
 }

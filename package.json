@@ -1,6 +1,6 @@
 {
   "name": "docmost-mcp-server",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Model Context Protocol server for self-hosted Docmost Community Edition (fork of docmost-community-mcp with safety hardening and Streamable HTTP)",
   "type": "module",
   "bin": {

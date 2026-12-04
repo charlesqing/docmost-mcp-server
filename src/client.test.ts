@@ -161,3 +161,71 @@ test("assertPageEditable accepts ordinary pages", () => {
   assert.doesNotThrow(() => client.assertPageEditable({ id: UUID }, "slug"));
   assert.doesNotThrow(() => client.assertPageEditable({ id: UUID, isLocked: false, isBase: false }, "slug"));
 });
+
+test("resolveSpaceId paginates past the first 100 spaces", async () => {
+  const client = new DocmostClient({
+    baseUrl: "http://docmost.test",
+    authToken: "token",
+    sessionPath: "unused",
+    readOnly: false,
+  });
+  const pageOf = (i: number) => ({ id: `id-${i}`, slug: `space-${i}` });
+  const pages = [
+    { items: Array.from({ length: 100 }, (_, i) => pageOf(i)), meta: { nextCursor: "c1" } },
+    { items: [pageOf(100), pageOf(101)], meta: {} },
+  ];
+  const calls: unknown[] = [];
+  client.request = (async (path: string, body?: any) => {
+    calls.push(body);
+    return pages.shift() ?? { items: [] };
+  }) as DocmostClient["request"];
+  assert.equal(await client.resolveSpaceId("space-101"), "id-101");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0], { limit: 100, cursor: undefined });
+  assert.deepEqual(calls[1], { limit: 100, cursor: "c1" });
+  // Cached: resolving again makes no request.
+  assert.equal(await client.resolveSpaceId("space-101"), "id-101");
+  assert.equal(calls.length, 2);
+});
+
+test("resolvePageId caches slug resolutions", async () => {
+  const { client, calls } = stubClient({ id: UUID, slugId: SLUG });
+  assert.equal(await client.resolvePageId(SLUG), UUID);
+  assert.equal(await client.resolvePageId(SLUG), UUID);
+  assert.equal(calls.length, 1);
+});
+
+test("markdownLosses probes once per page revision", async () => {
+  const { client } = stubClient(undefined);
+  let probes = 0;
+  const probe = async () => {
+    probes += 1;
+    return { content: { type: "doc", content: [] } };
+  };
+  const first = await client.markdownLosses(UUID, "rev-1", probe);
+  const second = await client.markdownLosses(UUID, "rev-1", probe);
+  assert.deepEqual(first, second);
+  assert.equal(probes, 1);
+  await client.markdownLosses(UUID, "rev-2", probe);
+  assert.equal(probes, 2);
+});
+
+test("an invalid DOCMOST_API_TIMEOUT_MS fails fast", () => {
+  const previous = process.env.DOCMOST_API_TIMEOUT_MS;
+  process.env.DOCMOST_API_TIMEOUT_MS = "nope";
+  try {
+    assert.throws(
+      () =>
+        new DocmostClient({
+          baseUrl: "http://docmost.test",
+          authToken: "token",
+          sessionPath: "unused",
+          readOnly: false,
+        }),
+      /Invalid DOCMOST_API_TIMEOUT_MS/,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.DOCMOST_API_TIMEOUT_MS;
+    else process.env.DOCMOST_API_TIMEOUT_MS = previous;
+  }
+});

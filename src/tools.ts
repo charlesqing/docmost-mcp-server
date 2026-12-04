@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { DocmostClient } from "./client.js";
 import { TOOLSET_NAMES, type ToolsetName } from "./config.js";
 import { DocmostError, VersionError } from "./errors.js";
-import { busyPageError, detectMarkdownLosses, isPageBusy, sanitizeLabel, wrapUntrusted } from "./safety.js";
+import { busyPageError, isPageBusy, sanitizeLabel, wrapUntrusted } from "./safety.js";
 import { registerAdminTools } from "./admin.js";
 import {
   asItems,
@@ -26,9 +26,12 @@ import {
   type Json,
   type PageEdit,
 } from "./util.js";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, writeFile, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
+
+// Exports can pull a whole space, so they get a wider window than ordinary API calls.
+const LONG_REQUEST_TIMEOUT_MS = 120_000;
 
 const pageId = z.string().min(1).describe("UUID or slugId");
 const spaceId = z.string().min(1).describe("UUID or slug");
@@ -189,13 +192,11 @@ function registerPageTools(server: McpServer, client: DocmostClient): void {
       let markdownLosses: string[] = [];
       if (client.safety.detectMarkdownLoss && format === "markdown" && !wantsDoc) {
         try {
-          const asJson = (await client.request("/pages/info", {
-            pageId: args.page_id,
-            format: "json",
-          })) as Json;
-          const raw = asJson.content;
-          const doc = (typeof raw === "string" ? JSON.parse(raw) : raw) as Json;
-          markdownLosses = detectMarkdownLosses(doc);
+          // The probe doubles the transfer for every read, so the client memoizes
+          // per page revision ("<pageId>|<updatedAt>").
+          markdownLosses = await client.markdownLosses(String(page.id), page.updatedAt, () =>
+            client.request("/pages/info", { pageId: args.page_id, format: "json" }) as Promise<Json>,
+          );
         } catch {
           // A failed loss probe must never fail the read itself.
         }
@@ -216,8 +217,10 @@ function registerPageTools(server: McpServer, client: DocmostClient): void {
       if (typeof content === "string" && (paged || content.length > MAX_CONTENT_CHARS)) {
         ({ content, ...paging } = sliceContent(content, args.offset as number | undefined, args.max_chars as number | undefined));
       }
+      // Sections returned via heading are page content too (untrusted text), so they get the
+      // same envelope as full bodies. outline returns an object with no body text and is exempt.
       const safeContent =
-        client.safety.untrustedWrap && typeof content === "string" && !wantsDoc
+        client.safety.untrustedWrap && typeof content === "string"
           ? wrapUntrusted(content, sanitizeLabel(page.title) || String(page.slugId ?? "page"))
           : content;
       return {
@@ -740,6 +743,7 @@ function registerPageTools(server: McpServer, client: DocmostClient): void {
         );
         if (result.items.length >= 100) truncated = true;
         const out: Json[] = [];
+        const subtrees: { node: Json; id: string }[] = [];
         for (const item of result.items) {
           if (count >= maxNodes) {
             truncated = true;
@@ -751,10 +755,14 @@ function registerPageTools(server: McpServer, client: DocmostClient): void {
             ? { ...pageSummary(p), hasChildren: p.hasChildren }
             : pick(p, ["id", "slugId", "title", "icon", "position", "hasChildren", "updatedAt"]);
           if (p.hasChildren) {
-            node.children = await build(String(p.id), depth + 1);
+            subtrees.push({ node, id: String(p.id) });
           }
           out.push(node);
         }
+        // Subtree walks run through a bounded pool instead of one RTT per branch.
+        await pooled(subtrees, 8, async ({ node, id }) => {
+          node.children = await build(id, depth + 1);
+        });
         return out;
       };
 
@@ -949,16 +957,24 @@ function registerSpaceTools(server: McpServer, client: DocmostClient): void {
         if (Number.isFinite(updated) && now - updated > staleDays * 86_400_000) {
           stale.push(pick(p, ["id", "slugId", "title", "updatedAt"]));
         }
-        if (minChars > 0) {
+      }
+
+      // Body fetches go through a bounded pool instead of one RTT per page.
+      if (minChars > 0) {
+        const lengths: number[] = new Array(scanned.length);
+        await pooled(scanned, 8, async (p, i) => {
           const body = (await client.request("/pages/info", {
             pageId: p.id,
             format: "markdown",
           })) as Json;
-          const len = typeof body.content === "string" ? body.content.trim().length : 0;
-          if (len < minChars) {
+          lengths[i] = typeof body.content === "string" ? body.content.trim().length : 0;
+        });
+        scanned.forEach((p, i) => {
+          const len = lengths[i];
+          if (len !== undefined && len < minChars) {
             short.push({ ...pick(p, ["id", "slugId", "title"]), chars: len });
           }
-        }
+        });
       }
 
       const duplicates = [...byTitle.entries()]
@@ -1545,6 +1561,23 @@ function attachmentSearchError(error: unknown): Error {
   return error instanceof Error ? error : new Error(message);
 }
 
+// Run an async worker over items with bounded concurrency. Index order is kept,
+// so callers can write results back positionally. Errors propagate like Promise.all.
+async function pooled<T>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  let index = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (index < items.length) {
+      const current = index++;
+      await worker(items[current] as T, current);
+    }
+  });
+  await Promise.all(runners);
+}
+
 async function exportZip(
   client: DocmostClient,
   path: string,
@@ -1552,7 +1585,7 @@ async function exportZip(
   outputPath: string | undefined,
   fallbackName: string,
 ): Promise<Json> {
-  const response = await client.request<Response>(path, body, { raw: true });
+  const response = await client.request<Response>(path, body, { raw: true, timeoutMs: LONG_REQUEST_TIMEOUT_MS });
   const bytes = Buffer.from(await response.arrayBuffer());
   const fileName = exportFileName({
     contentDisposition: response.headers.get("content-disposition"),
@@ -1560,7 +1593,10 @@ async function exportZip(
     bytes,
     fallbackBase: fallbackName,
   });
-  const dest = outputPath ?? join(tmpdir(), fileName);
+  // Same confinement as upload_attachment: page content can carry injection
+  // instructions, so a caller-supplied output_path must never escape the
+  // working/temp roots or overwrite arbitrary files.
+  const dest = outputPath ? await safeExportPath(outputPath) : join(tmpdir(), fileName);
   await mkdir(dirname(dest), { recursive: true });
   await writeFile(dest, bytes);
   return {
@@ -1569,4 +1605,21 @@ async function exportZip(
     bytes: bytes.length,
     contentType: response.headers.get("content-type"),
   };
+}
+
+// Resolve output_path and refuse anything outside the server working directory
+// or OS temp directory, following symlinks like upload_attachment does.
+async function safeExportPath(outputPath: string): Promise<string> {
+  if (!isAbsolute(outputPath)) {
+    throw new DocmostError("output_path must be an absolute path");
+  }
+  const resolved = resolve(outputPath);
+  const real = await realpath(resolved).catch(() => resolved);
+  const roots = [resolve(process.cwd()), resolve(tmpdir())];
+  if (!roots.some((root) => real === root || real.startsWith(root + sep))) {
+    throw new DocmostError(
+      "Refusing to write exports outside the server working directory or OS temp directory",
+    );
+  }
+  return resolved;
 }

@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, resolve, sep } from "node:path";
 import { PROGRAMMATIC_SAFETY_CONFIG, type DocmostConfig, type SafetyConfig } from "./config.js";
 import { ConfigError, DocmostError, VersionError } from "./errors.js";
+import { detectMarkdownLosses } from "./safety.js";
+import { PACKAGE_VERSION } from "./version.js";
 import {
   applyEdits,
   asItems,
@@ -22,7 +24,25 @@ import {
 // v0.80.1 fixed CVE-2026-48073 (REST body write could silently succeed without persisting).
 export const MIN_WRITE_VERSION = "0.80.1";
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
-const USER_AGENT = "docmost-mcp-server/1.1.0";
+const USER_AGENT = `docmost-mcp-server/${PACKAGE_VERSION}`;
+
+// Every Docmost API call gets a deadline so a hung server cannot wedge the MCP
+// session. Uploads and space exports get the long window. DOCMOST_API_TIMEOUT_MS
+// overrides the short window (minimum 1000ms).
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const LONG_REQUEST_TIMEOUT_MS = 120_000;
+
+function apiTimeoutMs(): number {
+  const raw = process.env.DOCMOST_API_TIMEOUT_MS?.trim();
+  if (!raw) return DEFAULT_REQUEST_TIMEOUT_MS;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1000) {
+    throw new ConfigError(
+      `Invalid DOCMOST_API_TIMEOUT_MS: ${raw}. Expected an integer of at least 1000`,
+    );
+  }
+  return value;
+}
 
 export type Pagination = {
   limit?: number;
@@ -36,6 +56,12 @@ export class DocmostClient {
     | { probed: false } = { probed: false };
   private writeChecked = false;
   private currentUserId: string | undefined;
+  private readonly timeoutMs = apiTimeoutMs();
+  // Memoized slug → UUID resolutions. Wiki slugs are stable, so caching them
+  // removes a list/lookup round trip from every slug-based call. Bounded FIFO.
+  private spaceSlugCache = new Map<string, string>();
+  private pageSlugCache = new Map<string, string>();
+  private markdownLossCache = new Map<string, string[]>();
   readonly safety: SafetyConfig;
 
   constructor(private readonly config: DocmostConfig) {
@@ -46,6 +72,51 @@ export class DocmostClient {
   apiUrl(path: string): string {
     const suffix = path.startsWith("/") ? path : `/${path}`;
     return `${this.config.baseUrl}/api${suffix}`;
+  }
+
+  // fetch with a hard deadline; a hung Docmost must fail the tool call, not wedge the session.
+  private async fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number, label: string): Promise<Response> {
+    try {
+      return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "";
+      if (name === "TimeoutError" || name === "AbortError") {
+        throw new DocmostError(`Docmost API request timed out after ${timeoutMs}ms (${label})`);
+      }
+      throw error;
+    }
+  }
+
+  private cacheBounded(map: Map<string, string>, key: string, value: string): void {
+    map.set(key, value);
+    if (map.size > 500) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+  }
+
+  /**
+   * Markdown-loss probe results, memoized per page revision ("<pageId>|<updatedAt>").
+   * The probe fetches the whole page as JSON on top of the markdown read, so an
+   * unchanged page should never pay that twice. `probe` supplies the JSON body;
+   * errors propagate so the caller can decide to fail soft.
+   */
+  async markdownLosses(pageId: string, updatedAt: unknown, probe: () => Promise<Json>): Promise<string[]> {
+    const key = `${pageId}|${String(updatedAt)}`;
+    const cached = this.markdownLossCache.get(key);
+    if (cached) {
+      return cached;
+    }
+    const asJson = await probe();
+    const raw = asJson.content;
+    const doc = (typeof raw === "string" ? JSON.parse(raw) : raw) as Json;
+    const losses = detectMarkdownLosses(doc);
+    this.markdownLossCache.set(key, losses);
+    if (this.markdownLossCache.size > 500) {
+      const oldest = this.markdownLossCache.keys().next().value;
+      if (oldest !== undefined) this.markdownLossCache.delete(oldest);
+    }
+    return losses;
   }
 
   async ensureSession(): Promise<void> {
@@ -65,18 +136,23 @@ export class DocmostClient {
       );
     }
 
-    const response = await fetch(this.apiUrl("/auth/login"), {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json",
-        "user-agent": USER_AGENT,
+    const response = await this.fetchWithTimeout(
+      this.apiUrl("/auth/login"),
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+          "user-agent": USER_AGENT,
+        },
+        body: JSON.stringify({
+          email: this.config.email,
+          password: this.config.password,
+        }),
       },
-      body: JSON.stringify({
-        email: this.config.email,
-        password: this.config.password,
-      }),
-    });
+      DEFAULT_REQUEST_TIMEOUT_MS,
+      "POST /auth/login",
+    );
 
     const body = await this.parseBody(response);
     if (!response.ok) {
@@ -106,20 +182,25 @@ export class DocmostClient {
   async request<T = unknown>(
     path: string,
     body?: unknown,
-    options: { retry?: boolean; raw?: boolean } = {},
+    options: { retry?: boolean; raw?: boolean; timeoutMs?: number } = {},
   ): Promise<T> {
     await this.ensureSession();
 
-    const response = await fetch(this.apiUrl(path), {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json",
-        "user-agent": USER_AGENT,
-        cookie: `authToken=${this.token}`,
+    const response = await this.fetchWithTimeout(
+      this.apiUrl(path),
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+          "user-agent": USER_AGENT,
+          cookie: `authToken=${this.token}`,
+        },
+        body: JSON.stringify(body ?? {}),
       },
-      body: JSON.stringify(body ?? {}),
-    });
+      options.timeoutMs ?? this.timeoutMs,
+      `POST ${path}`,
+    );
 
     if (response.status === 401 && options.retry !== false) {
       this.token = undefined;
@@ -145,19 +226,24 @@ export class DocmostClient {
   async multipart<T = unknown>(
     path: string,
     form: FormData,
-    options: { retry?: boolean } = {},
+    options: { retry?: boolean; timeoutMs?: number } = {},
   ): Promise<T> {
     await this.ensureSession();
 
-    const response = await fetch(this.apiUrl(path), {
-      method: "POST",
-      headers: {
-        accept: "application/json",
-        "user-agent": USER_AGENT,
-        cookie: `authToken=${this.token}`,
+    const response = await this.fetchWithTimeout(
+      this.apiUrl(path),
+      {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "user-agent": USER_AGENT,
+          cookie: `authToken=${this.token}`,
+        },
+        body: form,
       },
-      body: form,
-    });
+      options.timeoutMs ?? LONG_REQUEST_TIMEOUT_MS,
+      `POST ${path}`,
+    );
 
     if (response.status === 401 && options.retry !== false) {
       this.token = undefined;
@@ -395,15 +481,39 @@ export class DocmostClient {
     if (isUuid(spaceIdOrSlug)) {
       return spaceIdOrSlug;
     }
-    const listed = asItems(await this.request("/spaces", { limit: 100 }));
-    const match = listed.items.find((item) => {
+    const cached = this.spaceSlugCache.get(spaceIdOrSlug);
+    if (cached) {
+      return cached;
+    }
+    // Page through every space so slugs beyond the first 100 still resolve.
+    const listed: Json[] = [];
+    let cursor: string | undefined;
+    do {
+      const result = asItems(await this.request("/spaces", { limit: 100, cursor }));
+      listed.push(...(result.items as Json[]));
+      const meta = result.meta ?? {};
+      cursor =
+        typeof meta.nextCursor === "string"
+          ? meta.nextCursor
+          : typeof meta.cursor === "string"
+            ? meta.cursor
+            : undefined;
+      if (result.items.length === 0) break;
+    } while (cursor);
+    const match = listed.find((item) => {
       const space = item as Json;
       return space.slug === spaceIdOrSlug || space.id === spaceIdOrSlug;
     });
     if (!match) {
       throw new DocmostError(`Space not found: ${spaceIdOrSlug}`);
     }
-    return String((match as Json).id);
+    const id = String((match as Json).id);
+    this.cacheBounded(this.spaceSlugCache, spaceIdOrSlug, id);
+    const slug = (match as Json).slug;
+    if (typeof slug === "string") {
+      this.cacheBounded(this.spaceSlugCache, slug, id);
+    }
+    return id;
   }
 
   // Only /pages/info and /pages/update accept a slugId; every other page
@@ -412,9 +522,17 @@ export class DocmostClient {
     if (isUuid(pageIdOrSlug)) {
       return pageIdOrSlug;
     }
+    const cached = this.pageSlugCache.get(pageIdOrSlug);
+    if (cached) {
+      return cached;
+    }
     const page = (await this.request("/pages/info", { pageId: pageIdOrSlug })) as Json | undefined;
     if (!page || typeof page.id !== "string") {
       throw new DocmostError(`Page not found: ${pageIdOrSlug}`);
+    }
+    this.cacheBounded(this.pageSlugCache, pageIdOrSlug, page.id);
+    if (typeof page.slugId === "string") {
+      this.cacheBounded(this.pageSlugCache, page.slugId, page.id);
     }
     return page.id;
   }

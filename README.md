@@ -8,7 +8,7 @@ Model Context Protocol server for self-hosted [Docmost](https://docmost.com) **C
 
 Official Docmost MCP and API keys are Enterprise-only. This server talks to the same internal HTTP API the Docmost web app uses, so you can search, read, write, and organize a CE wiki from Cursor, Claude, or any MCP client.
 
-Requires **Docmost v0.80.1+** for body writes (v0.80.1 fixed CVE-2026-48073, where a REST write could report success without persisting). Latest verified target is **v0.98.0 CE** (Docker `docmost:0.98.0`). Verified on 2026-11-29: 89 unit tests, 56 tools, 6 prompts, 2 resources, plus a 22-check live Streamable HTTP probe against v0.98.0. `format: "json"` writes round-trip ProseMirror attributes and block ids unchanged. See [Known limits](#known-limits) for what that probe does not cover.
+Requires **Docmost v0.80.1+** for body writes (v0.80.1 fixed CVE-2026-48073, where a REST write could report success without persisting). Latest verified target is **v0.98.0 CE** (Docker `docmost:0.98.0`). Verified on 2026-12-04: 96 unit tests, 56 tools, 6 prompts, 2 resources, plus a 22-check live Streamable HTTP probe against v0.98.0. `format: "json"` writes round-trip ProseMirror attributes and block ids unchanged. See [Known limits](#known-limits) for what that probe does not cover.
 
 Safety features borrowed from [docmost-mcp-remote](https://github.com/bbik52/docmost-mcp-remote), kept lightweight (zero new dependencies): wiki text is wrapped in an untrusted-content envelope, body writes are verified by re-reading, Markdown loss is reported, full replaces are refused if someone else just saved, and `dry_run` previews changes. Each is switchable via environment variables.
 
@@ -124,6 +124,7 @@ To save AI context, list and write results are slim by default (for example `lis
 | `DOCMOST_VERIFY_WRITES` | no | Re-read after a body write to confirm it persisted (catches `COLLAB_DISABLE_REDIS`). Default `true`. |
 | `DOCMOST_DETECT_MARKDOWN_LOSS` | no | Add `markdown_loses` to `get_page` when Markdown drops tables/callouts/mentions/colours. Default `true`. |
 | `DOCMOST_BUSY_WINDOW_MS` | no | Refuse a full replace if someone else saved within this window. Default `60000`; `0` disables. |
+| `DOCMOST_API_TIMEOUT_MS` | no | Deadline for each Docmost API call. Default `30000` (uploads/exports use 120000 regardless); minimum `1000`. |
 
 Email/password is preferred. The JWT is cached under `~/.docmost-mcp-server/session.json` and refreshed on 401. MFA accounts cannot complete login here — use `DOCMOST_AUTH_TOKEN` instead.
 
@@ -244,7 +245,7 @@ claude mcp add docmost --env DOCMOST_URL=https://docs.example.com --env DOCMOST_
 - `list_pages` defaults to recently updated pages. Pass `view=tree` for sidebar-root pages. `get_page_tree` reads the full nested hierarchy in one call.
 - `edit_page` needs Docmost to accept `format: "json"` on `/api/pages/update`; verified on v0.98.0. It writes the whole page body back in one request; a concurrent editor is protected by busy-page detection (60s) and optional `expected_updated_at`.
 - `search_attachments` is Enterprise-only; Community hosts get a clear 403 message.
-- Export tools write a zip or a single `.md`/`.html` file to `output_path` or a temp file and return the path.
+- Export tools write a zip or a single `.md`/`.html` file to `output_path` or a temp file and return the path. `output_path` must be an absolute path under the server working directory or the OS temp directory (symlinks that lead outside are refused).
 - **Docmost v0.98+:** body writes on locked pages and base (database) pages are refused with a clear error instead of sending a write that would fail or corrupt content. `list_spaces` hides archived spaces by default; pass `include_archived: true` to see them if the server returns them. Docmost v0.98's `/spaces` endpoint omits archived spaces entirely, so to `unarchive_space` you must pass the space **UUID** (a slug cannot be resolved while it is archived).
 - **Favorites** accept `page`, `space` or `template` as `type`. Page slugIds and space slugs are resolved before the request. Templates are EE-only and will surface the server's 403 on Community hosts.
 - `get_workspace_info` returns the workspace fields agents use plus `entitlements` (`tier`, `features`), useful for detecting Enterprise-only capabilities before calling them.

@@ -7,6 +7,9 @@ import { DocmostClient } from "./client.js";
 import { loadConfig } from "./config.js";
 import { registerTools } from "./tools.js";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { MAX_CONTENT_CHARS, markdownToProseMirror, pageSummary, proseMirrorToMarkdown, textResult, type Json } from "./util.js";
 
 const BODY = "intro\n\n# A\n\na1\n\n## B\n\nb1\n\n### C\n\nc1\n\n## D\n\nd1";
@@ -320,6 +323,52 @@ test("get_page wraps the body in an untrusted envelope when enabled", async () =
   const { data } = await call("get_page", { page_id: "aB3dE5fG7h" });
   assert.match(data.content, /^<docmost-untrusted-content source="Notes">/);
   assert.match(data.content, /<\/docmost-untrusted-content>$/);
+});
+
+test("get_page heading sections get the same untrusted envelope as full bodies", async () => {
+  const { call } = await connectSafety((path, body) => {
+    if (body?.format === "json") {
+      return { id: FAV_UUID, slugId: "aB3dE5fG7h", title: "Notes", updatedAt: "u", content: doc() };
+    }
+    return { id: FAV_UUID, slugId: "aB3dE5fG7h", title: "Notes", updatedAt: "u", content: proseMirrorToMarkdown(doc()) };
+  });
+  const { data } = await call("get_page", { page_id: "aB3dE5fG7h", heading: "## B" });
+  assert.match(data.content, /^<docmost-untrusted-content source="Notes">/);
+  assert.match(data.content, /<\/docmost-untrusted-content>$/);
+});
+
+test("export_page refuses output paths outside the working/temp roots", async () => {
+  const { call } = await connectSafety((path) => {
+    if (path === "/pages/info") return { id: FAV_UUID, slugId: "aB3dE5fG7h" };
+    return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+      headers: { "content-type": "application/zip" },
+    });
+  });
+  assert.match(
+    (await call("export_page", { page_id: "aB3dE5fG7h", output_path: "relative.zip" })).data,
+    /output_path must be an absolute path/,
+  );
+  assert.match(
+    (await call("export_page", { page_id: "aB3dE5fG7h", output_path: "C:\\definitely\\outside\\roots.zip" })).data,
+    /Refusing to write exports outside/,
+  );
+});
+
+test("export_page writes inside the temp root and reports the path", async () => {
+  const { call } = await connectSafety((path) => {
+    if (path === "/pages/info") return { id: FAV_UUID, slugId: "aB3dE5fG7h" };
+    return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+      headers: { "content-type": "application/zip" },
+    });
+  });
+  const target = join(tmpdir(), "docmost-export-test.zip");
+  try {
+    const { data } = await call("export_page", { page_id: "aB3dE5fG7h", output_path: target });
+    assert.equal(data.path, target);
+    assert.equal(data.bytes, 4);
+  } finally {
+    await rm(target, { force: true });
+  }
 });
 
 test("get_page reports markdown_loses for tables and mentions", async () => {
