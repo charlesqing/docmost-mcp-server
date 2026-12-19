@@ -12,7 +12,7 @@
 
 官方 Docmost MCP 与 API key 仅为企业版功能。本服务器直接调用 Docmost Web 应用所用的同一套内部 HTTP API，因此你可以用 Cursor、Claude 或任意 MCP 客户端对社区版 wiki 进行搜索、阅读、写作与整理。
 
-正文写入要求 **Docmost v0.80.1+**（v0.80.1 修复了 CVE-2026-48073——REST 写入可能报成功但未落盘）。最新验证目标为 **v0.98.1 CE**（Docker `docmost:0.98.1`）。2026-12-19 验证：106 项 Go 单元测试、58 工具、6 prompts、2 resources，外加针对 v0.98.1 的 22 项 Streamable HTTP 真机探测；两个新增的空间回收站工具在同一实例上单独验证。`format: "json"` 写入可原样往返 ProseMirror 属性与 block id。该探测未覆盖的部分见[已知限制](#已知限制)。
+正文写入要求 **Docmost v0.80.1+**（v0.80.1 修复了 CVE-2026-48073——REST 写入可能报成功但未落盘）。最新验证目标为 **v0.98.1 CE**（Docker `docmost:0.98.1`）。2026-12-19 验证：109 项 Go 单元测试、58 工具、6 prompts、2 resources，外加针对 v0.98.1 的 22 项 Streamable HTTP 真机探测；两个新增的空间回收站工具在同一实例上单独验证。`format: "json"` 写入可原样往返 ProseMirror 属性与 block id。该探测未覆盖的部分见[已知限制](#已知限制)。
 
 安全特性借鉴自 [docmost-mcp-remote](https://github.com/bbik52/docmost-mcp-remote)，保持轻量（零新增依赖）：wiki 文本包裹在 untrusted-content 信封中，正文写入通过重读验证，Markdown 丢失会被报告，若他人刚保存过则拒绝整页替换，并支持 `dry_run` 预览变更。每项特性都可通过环境变量开关。
 

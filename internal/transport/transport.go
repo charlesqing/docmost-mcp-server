@@ -66,11 +66,16 @@ func RunHTTP(cfg config.Config, client *core.Client) error {
 	if httpCfg.AllowedHosts != nil && len(httpCfg.AllowedHosts) > 0 {
 		opts = append(opts, server.WithAllowedHosts(httpCfg.AllowedHosts...))
 	}
+	// DOCMOST_HTTP_JSON_RESPONSE=true replies with plain JSON instead of SSE.
+	if httpCfg.JSONResponse {
+		opts = append(opts, server.WithDisableStreaming(true))
+	}
 	mcpHandler := server.NewStreamableHTTPServer(s, opts...)
 
 	mux := http.NewServeMux()
 	// Liveness probe skips auth (for load balancers) but honours the Host
 	// allowlist, like the TS server.
+	gate := newSessionGate(httpCfg)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if !hostAllowed(r, httpCfg) {
 			writeJSONRPCError(w, http.StatusForbidden, -32000, "Forbidden Host header")
@@ -78,9 +83,11 @@ func RunHTTP(cfg config.Config, client *core.Client) error {
 		}
 		w.Header().Set("content-type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		fmt.Fprint(w, `{"status":"ok"}`)
+		fmt.Fprintf(w, `{"status":"ok","sessions":%d}`, gate.count())
 	})
-	mux.Handle(httpCfg.Path, sessionGate(guard(mcpHandler, httpCfg), httpCfg))
+	// Auth runs before the session gate: an unauthenticated request must not
+	// be able to free gate slots via DELETE or probe the 503 state.
+	mux.Handle(httpCfg.Path, guard(gate.middleware(mcpHandler), httpCfg))
 
 	addr := net.JoinHostPort(httpCfg.Host, fmt.Sprintf("%d", httpCfg.Port))
 	log.Printf("[docmost-mcp-server] Streamable HTTP listening on http://%s:%d%s", httpCfg.Host, httpCfg.Port, httpCfg.Path)
@@ -93,19 +100,38 @@ func RunHTTP(cfg config.Config, client *core.Client) error {
 
 var bearerRe = regexp.MustCompile(`(?i)^Bearer\s+(\S+)$`)
 
-// sessionGate caps the number of concurrently active MCP sessions, mirroring
-// the TS server's DOCMOST_HTTP_MAX_SESSIONS behaviour (503 once full).
-type sessionGateState struct {
-	mu     sync.Mutex
-	active map[string]bool
-	max    int
-}
-
 // maxMCPBodyBytes mirrors the 4 MiB cap handed to the streamable transport.
 const maxMCPBodyBytes = 4 * 1024 * 1024
 
-func sessionGate(next http.Handler, httpCfg config.HTTPConfig) http.Handler {
+// sessionGateState caps the number of concurrently active MCP sessions,
+// mirroring the TS server's DOCMOST_HTTP_MAX_SESSIONS behaviour (503 once
+// full). A slot is reserved when an initialize arrives and only confirmed
+// once the handshake answers 2xx, so concurrent initializes cannot overrun
+// the cap.
+type sessionGateState struct {
+	mu      sync.Mutex
+	active  map[string]bool
+	pending int
+	max     int
+}
+
+func newSessionGate(httpCfg config.HTTPConfig) *sessionGateState {
 	g := &sessionGateState{active: map[string]bool{}, max: httpCfg.MaxSessions}
+	if g.max <= 0 {
+		g.max = 0 // cap disabled
+	}
+	return g
+}
+
+func (g *sessionGateState) count() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.active)
+}
+
+// middleware wraps the MCP handler with the gate. When the cap is disabled it
+// returns next unchanged.
+func (g *sessionGateState) middleware(next http.Handler) http.Handler {
 	if g.max <= 0 {
 		return next // cap disabled
 	}
@@ -135,7 +161,10 @@ func sessionGate(next http.Handler, httpCfg config.HTTPConfig) http.Handler {
 			}
 			if isInit {
 				g.mu.Lock()
-				full := len(g.active) >= g.max
+				full := len(g.active)+g.pending >= g.max
+				if !full {
+					g.pending++
+				}
 				g.mu.Unlock()
 				if full {
 					w.Header().Set("content-type", "application/json")
@@ -145,11 +174,12 @@ func sessionGate(next http.Handler, httpCfg config.HTTPConfig) http.Handler {
 				}
 				rec := &capRecorder{ResponseWriter: w}
 				next.ServeHTTP(rec, r)
+				g.mu.Lock()
+				g.pending--
 				if newID := rec.Header().Get("Mcp-Session-Id"); newID != "" && rec.code/100 == 2 {
-					g.mu.Lock()
 					g.active[newID] = true
-					g.mu.Unlock()
 				}
+				g.mu.Unlock()
 				return
 			}
 		}

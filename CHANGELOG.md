@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `export_page` / `export_space` validate `output_path` before issuing the export request.
 - `/healthz` is now behind the same Host allowlist as `/mcp` (still unauthenticated).
 
+### Fixed (full review, 2026-12-19)
+
+- `DOCMOST_HTTP_JSON_RESPONSE=true` is now actually wired to the transport (`WithDisableStreaming`); previously the variable was parsed but had no effect.
+- The session gate now runs **behind** Bearer auth, so an unauthenticated `DELETE /mcp` can no longer free gate slots or probe the 503 state.
+- Session-cap accounting reserves a slot when an `initialize` arrives and confirms it on a 2xx handshake, so concurrent initializes cannot overrun `maxSessions` (matching the documented guarantee).
+- `GET /healthz` now reports the live session count: `{"status":"ok","sessions":N}` (matching the README).
+- `core.commitEdit` no longer panics on a non-object verification response (safe type assertion).
+- Test count grows to 109; docs updated from 106/107.
+
 ## [0.1.2] - 2026-12-19
 
 ### Verified compatibility

@@ -11,7 +11,6 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -616,7 +615,8 @@ func (c *Client) commitEdit(ctx context.Context, pageID string, slugID, title an
 		if err != nil {
 			return nil, err
 		}
-		readback := pmContent(probe.(map[string]any))
+		probeRecord, _ := probe.(map[string]any)
+		readback := pmContent(probeRecord)
 		if readback != nil && util.ProseMirrorToMarkdown(readback) != util.ProseMirrorToMarkdown(edited) {
 			return nil, apperrors.NewDocmostError(
 				"Edit to page " + pageID + " returned success but the content did not persist as expected. " +
@@ -1017,6 +1017,3 @@ func absPath(p string) string {
 	}
 	return abs
 }
-
-// URLQueryEscape is a tiny indirection for tests.
-var _ = url.QueryEscape

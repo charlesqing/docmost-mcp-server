@@ -143,7 +143,8 @@ func serveMCP(t *testing.T, httpCfg config.HTTPConfig) *httptest.Server {
 	if httpCfg.SessionTTLms > 0 {
 		opts = append(opts, server.WithSessionIdleTTL(time.Duration(httpCfg.SessionTTLms)*time.Millisecond))
 	}
-	handler := sessionGate(guard(server.NewStreamableHTTPServer(s, opts...), httpCfg), httpCfg)
+	gate := newSessionGate(httpCfg)
+	handler := guard(gate.middleware(server.NewStreamableHTTPServer(s, opts...)), httpCfg)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if !hostAllowed(r, httpCfg) {
@@ -151,7 +152,7 @@ func serveMCP(t *testing.T, httpCfg config.HTTPConfig) *httptest.Server {
 			return
 		}
 		w.Header().Set("content-type", "application/json")
-		fmt.Fprint(w, `{"status":"ok"}`)
+		fmt.Fprintf(w, `{"status":"ok","sessions":%d}`, gate.count())
 	})
 	mux.Handle(httpCfg.Path, handler)
 	srv := httptest.NewServer(mux)
@@ -174,9 +175,13 @@ func postJSON(t *testing.T, url, body string, headers map[string]string) *http.R
 	return resp
 }
 
-func initialize(t *testing.T, url string) (sid string, status int) {
+func initialize(t *testing.T, url string, headers ...map[string]string) (sid string, status int) {
 	t.Helper()
-	resp := postJSON(t, url, initBody, nil)
+	var hdr map[string]string
+	if len(headers) > 0 {
+		hdr = headers[0]
+	}
+	resp := postJSON(t, url, initBody, hdr)
 	if resp.StatusCode/100 == 2 {
 		sid = resp.Header.Get("Mcp-Session-Id")
 	}
@@ -291,6 +296,113 @@ func TestSessionCapAndOversizedBody(t *testing.T) {
 	resp = postJSON(t, srv.URL+"/mcp", "{not json", nil)
 	if resp.StatusCode != 400 {
 		t.Errorf("invalid JSON status = %d, want 400", resp.StatusCode)
+	}
+}
+
+// Auth must run before the session gate: an unauthenticated DELETE cannot
+// free gate slots, and an unauthenticated initialize cannot probe the 503.
+func TestGateBehindAuth(t *testing.T) {
+	cfg := guardCfg("secret")
+	cfg.MaxSessions = 1
+	srv := serveMCP(t, cfg)
+	sid, status := initialize(t, srv.URL+"/mcp", map[string]string{"Authorization": "Bearer secret"})
+	if status != 200 || sid == "" {
+		t.Fatalf("first initialize: %d", status)
+	}
+	// Unauthenticated initialize hits 401 (auth first), not the 503 gate.
+	resp := postJSON(t, srv.URL+"/mcp", initBody, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("unauthenticated initialize status = %d, want 401", resp.StatusCode)
+	}
+	// Unauthenticated DELETE must not free the occupied slot.
+	del, _ := http.NewRequest(http.MethodDelete, srv.URL+"/mcp", nil)
+	del.Header.Set("Mcp-Session-Id", sid)
+	if dresp, err := http.DefaultClient.Do(del); err != nil || dresp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated DELETE: %v, status %d", err, dresp.StatusCode)
+	}
+	if _, status := initialize(t, srv.URL+"/mcp", map[string]string{"Authorization": "Bearer secret"}); status != 503 {
+		t.Errorf("initialize after unauthenticated DELETE status = %d, want 503 (slot still held)", status)
+	}
+	// Authenticated DELETE frees the slot.
+	del2, _ := http.NewRequest(http.MethodDelete, srv.URL+"/mcp", nil)
+	del2.Header.Set("Mcp-Session-Id", sid)
+	del2.Header.Set("Authorization", "Bearer secret")
+	if dresp, err := http.DefaultClient.Do(del2); err != nil || dresp.StatusCode != 200 {
+		t.Fatalf("authenticated DELETE: %v", err)
+	}
+	if _, status := initialize(t, srv.URL+"/mcp", map[string]string{"Authorization": "Bearer secret"}); status != 200 {
+		t.Errorf("initialize after authenticated DELETE status = %d, want 200", status)
+	}
+}
+
+// Concurrent initializes cannot overrun the cap: a slot is reserved when the
+// initialize arrives, not when its handshake completes.
+func TestSessionCapConcurrentInitialize(t *testing.T) {
+	cfg := guardCfg("")
+	cfg.MaxSessions = 2
+	srv := serveMCP(t, cfg)
+	const burst = 6
+	type result struct {
+		status int
+		sid    string
+	}
+	results := make(chan result, burst)
+	for i := 0; i < burst; i++ {
+		go func() {
+			req, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(initBody))
+			req.Header.Set("content-type", "application/json")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				results <- result{status: -1}
+				return
+			}
+			defer resp.Body.Close()
+			results <- result{status: resp.StatusCode, sid: resp.Header.Get("Mcp-Session-Id")}
+		}()
+	}
+	ok, refused := 0, 0
+	for i := 0; i < burst; i++ {
+		r := <-results
+		if r.status == 200 {
+			ok++
+			if r.sid == "" {
+				t.Fatal("200 initialize without a session id")
+			}
+		} else if r.status == 503 {
+			refused++
+		} else {
+			t.Fatalf("unexpected status %d", r.status)
+		}
+	}
+	if ok != 2 || refused != 4 {
+		t.Errorf("concurrent initialize ok=%d refused=%d, want 2/4", ok, refused)
+	}
+}
+
+func TestHealthzReportsSessionCount(t *testing.T) {
+	cfg := guardCfg("")
+	cfg.MaxSessions = 1
+	srv := serveMCP(t, cfg)
+	resp, err := http.Get(srv.URL + "/healthz")
+	if err != nil {
+		t.Fatalf("healthz: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), `"sessions":0`) {
+		t.Errorf("empty healthz body = %s, want sessions:0", body)
+	}
+	if sid, status := initialize(t, srv.URL+"/mcp"); status != 200 || sid == "" {
+		t.Fatalf("initialize: %d", status)
+	}
+	resp2, err := http.Get(srv.URL + "/healthz")
+	if err != nil {
+		t.Fatalf("healthz: %v", err)
+	}
+	body2, _ := io.ReadAll(resp2.Body)
+	resp2.Body.Close()
+	if !strings.Contains(string(body2), `"sessions":1`) {
+		t.Errorf("healthz after initialize = %s, want sessions:1", body2)
 	}
 }
 

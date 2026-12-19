@@ -1,4 +1,4 @@
-// docmost-mcp-server is the Go port of the Docmost MCP server (v0.1.2).
+// docmost-mcp-server is the Go implementation of the Docmost MCP server.
 // Single static binary; stdio by default, DOCMOST_TRANSPORT=http for Streamable HTTP.
 package main
 
