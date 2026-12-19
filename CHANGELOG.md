@@ -5,14 +5,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] - v0.2.0
+## [0.2.1] - 2026-12-19
+
+### Fixed (full-code review)
+
+- `DOCMOST_HTTP_JSON_RESPONSE=true` is now actually wired to the transport (`WithDisableStreaming`); previously the variable was parsed but had no effect.
+- The session gate now runs **behind** Bearer auth, so an unauthenticated `DELETE /mcp` can no longer free gate slots or probe the 503 state.
+- Session-cap accounting reserves a slot when an `initialize` arrives and confirms it on a 2xx handshake, so concurrent initializes cannot overrun `maxSessions` (matching the documented guarantee).
+- `GET /healthz` now reports the live session count: `{"status":"ok","sessions":N}` (matching the README).
+- `core.commitEdit` no longer panics on a non-object verification response (safe type assertion).
+- Removed a stale version reference and a dead unused-import workaround.
+
+### Tests
+
+- New regression cases: gate-behind-auth session lifecycle, concurrent-initialize cap enforcement, healthz session count. Suite grows to 109 tests.
+
+## [0.2.0] - 2026-12-19
 
 ### Changed
 
 - **The Go implementation is now the only implementation.** `go/{cmd,internal,go.mod,go.sum}` moved to the repository root (module path `github.com/charlesqing/docmost-mcp-server`), and the TypeScript implementation (`src/`, `package.json`, `tsconfig.json`, `npm` tooling) was removed — install and deploy are now a single static binary with no Node runtime. The TS sources remain reachable in git history; the port plan is documented in `docs/go-rewrite-plan.md`.
 - Client-side Node utilities that talk to the MCP HTTP endpoint are kept: `scripts/publish-article.mjs` and `scripts/http-e2e.mjs` work unchanged against the Go binary.
 - `deploy/docmost-mcp.service` now execs `/opt/docmost-mcp/docmost-mcp-server` instead of a Node process.
-- README rewritten for the Go build (`go build ./cmd/docmost-mcp-server`), cross-compilation and binary-based MCP client configs; test counts updated to the 106-test Go suite.
+- README rewritten for the Go build (`go build ./cmd/docmost-mcp-server`), cross-compilation and binary-based MCP client configs.
 - **Release artifacts renamed**: tarballs are `docmost-mcp-server-vX.Y.Z-linux-{amd64,arm64}.tar.gz`, containing the `docmost-mcp-server` binary; the HTTP log prefix is `[docmost-mcp-server]`.
 
 ### Fixed (Go port, found during the test-parity audit)
@@ -23,15 +38,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `search_pages` enforces the `offset ≤ 200` server bound locally.
 - `export_page` / `export_space` validate `output_path` before issuing the export request.
 - `/healthz` is now behind the same Host allowlist as `/mcp` (still unauthenticated).
-
-### Fixed (full review, 2026-12-19)
-
-- `DOCMOST_HTTP_JSON_RESPONSE=true` is now actually wired to the transport (`WithDisableStreaming`); previously the variable was parsed but had no effect.
-- The session gate now runs **behind** Bearer auth, so an unauthenticated `DELETE /mcp` can no longer free gate slots or probe the 503 state.
-- Session-cap accounting reserves a slot when an `initialize` arrives and confirms it on a 2xx handshake, so concurrent initializes cannot overrun `maxSessions` (matching the documented guarantee).
-- `GET /healthz` now reports the live session count: `{"status":"ok","sessions":N}` (matching the README).
-- `core.commitEdit` no longer panics on a non-object verification response (safe type assertion).
-- Test count grows to 109; docs updated from 106/107.
 
 ## [0.1.2] - 2026-12-19
 
