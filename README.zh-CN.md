@@ -117,12 +117,15 @@ Section 的工作方式：
 
 ## 环境变量
 
+二进制启动时会自动加载 dotenv 文件——默认工作目录的 `.env`（这正是发布压缩包附带 `.env.example` 的原因：复制为 `.env` 后修改即可），其次 `.env.local`，也可用 `DOCMOST_CONFIG_FILE` 指定具体文件。**真实环境变量始终优先于文件值**，因此 systemd `EnvironmentFile=` 和容器环境变量的用法不受影响。
+
 | 变量 | 必需 | 用途 |
 |---|---|---|
 | `DOCMOST_URL` | 是 | 实例地址，如 `https://docs.example.com` |
 | `DOCMOST_EMAIL` + `DOCMOST_PASSWORD` | 二选一 | 社区版登录 |
 | `DOCMOST_AUTH_TOKEN` | 二选一 | 浏览器中的 `authToken` cookie |
 | `DOCMOST_SESSION_PATH` | 否 | 会话缓存文件 |
+| `DOCMOST_CONFIG_FILE` | 否 | 启动时加载的 dotenv 文件路径（默认：工作目录 `.env`，其次 `.env.local`）。 |
 | `DOCMOST_READ_ONLY` | 否 | `true` / `1` / `yes` / `on` — 变更类工具返回错误；工具仍在列表中。拼写错误会在启动时失败。 |
 | `DOCMOST_TOOLSETS` | 否 | 逗号分隔的工具组：`pages`、`spaces`、`comments`、`search`、`workspace`、`attachments`、`labels`、`members`、`favorites`、`admin`。不设则暴露全部工具。未知名称会阻止启动。 |
 | `DOCMOST_TRANSPORT` | 否 | `stdio`（默认）或 `http`（Streamable HTTP）。别名：`streamable-http`、`streamable_http`。 |

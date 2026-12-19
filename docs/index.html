@@ -248,13 +248,13 @@ wget https://github.com/charlesqing/docmost-mcp-server/releases/download/v0.2.0/
 tar -xzf docmost-mcp-server-v0.2.0-linux-amd64.tar.gz
 cd docmost-mcp-server-linux-amd64 && chmod +x docmost-mcp-server
 
-<span class="c"># Configure (Docmost URL + login)</span>
+<span class="c"># Configure — the binary loads .env from its working directory</span>
 cp .env.example .env
-<span class="c"># Edit .env: DOCMOST_URL, DOCMOST_EMAIL / DOCMOST_PASSWORD (or DOCMOST_AUTH_TOKEN)</span>
+<span class="c"># Edit .env: DOCMOST_URL, DOCMOST_EMAIL / DOCMOST_PASSWORD, then for HTTP:</span>
+<span class="c">#   DOCMOST_TRANSPORT=http and DOCMOST_HTTP_TOKEN=$(openssl rand -hex 32)</span>
 
 <span class="c"># Serve MCP over Streamable HTTP on port 3001</span>
-set -a; source .env; set +a
-DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=$(openssl rand -hex 32) ./docmost-mcp-server</pre>
+./docmost-mcp-server</pre>
     </div>
     <p class="section-sub" style="margin:10px 0 0;font-size:13px">Newer versions are published on the <a href="https://github.com/charlesqing/docmost-mcp-server/releases">releases page</a> — just swap the version in the URL. Asset naming follows <code>docmost-mcp-server-vX.Y.Z-linux-{amd64,arm64}.tar.gz</code>.</p>
 

@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- The binary now **loads a dotenv file at startup**: `.env` in the working directory (copy of the shipped `.env.example`), falling back to `.env.local`, or an explicit path via `DOCMOST_CONFIG_FILE`. Real environment variables always take precedence, so systemd `EnvironmentFile=` and container env keep working. Malformed dotenv lines are skipped, never fatal.
+- `.github/workflows/release.yml`: pushing a `v*` tag now builds and publishes release archives automatically (tests first, then linux amd64/arm64 tarballs and a windows zip, each containing the binary + `.env.example` + the systemd unit) — previously releases were assembled by hand.
+- `.github/workflows/pages.yml`: the GitHub Pages site deploys automatically on `docs/**` changes.
+
 ## [0.2.1] - 2026-12-19
 
 ### Fixed (full-code review)

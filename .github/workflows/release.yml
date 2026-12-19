@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: go.sum
+
+      - name: Run tests
+        run: go test -count=1 ./...
+
+      - name: Cross-compile and pack
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          LDFLAGS="-s -w -X github.com/charlesqing/docmost-mcp-server/internal/version.PackageVersion=${VERSION}"
+          # Every archive ships the binary, the .env template and the systemd
+          # example, inside a top-level docmost-mcp-server-<ver>-<os>-<arch>/ dir.
+          rm -rf stage dist
+          mkdir -p stage dist
+          build_and_pack() {
+            local GOOS="$1" GOARCH="$2" EXT="$3" PACKER="$4"
+            local DIR="docmost-mcp-server-${VERSION}-${GOOS}-${GOARCH}"
+            mkdir -p "stage/${DIR}"
+            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags "$LDFLAGS" \
+              -o "stage/${DIR}/docmost-mcp-server$EXT" ./cmd/docmost-mcp-server
+            cp .env.example "stage/${DIR}/"
+            cp deploy/docmost-mcp.service "stage/${DIR}/"
+            if [ "$PACKER" = "tar" ]; then
+              tar -czf "dist/${DIR}.tar.gz" -C stage "$DIR"
+            else
+              (cd stage && zip -qr "../dist/${DIR}.zip" "$DIR")
+            fi
+            rm -rf "stage/${DIR}"
+          }
+          build_and_pack linux amd64 "" tar
+          build_and_pack linux arm64 "" tar
+          build_and_pack windows amd64 .exe zip
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.tar.gz
+            dist/*.zip

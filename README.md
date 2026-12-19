@@ -117,12 +117,15 @@ To save AI context, list and write results are slim by default (for example `lis
 
 ## Environment
 
+The binary loads a dotenv file at startup — `.env` in the working directory by default (this is why release archives ship `.env.example`: copy it to `.env` and edit), falling back to `.env.local`, or use `DOCMOST_CONFIG_FILE` to point at a specific file. **Real environment variables always take precedence over file values**, so systemd `EnvironmentFile=` and container env keep working unchanged.
+
 | Variable | Required | Purpose |
 |---|---|---|
 | `DOCMOST_URL` | yes | Instance URL, e.g. `https://docs.example.com` |
 | `DOCMOST_EMAIL` + `DOCMOST_PASSWORD` | one auth method | Community login |
 | `DOCMOST_AUTH_TOKEN` | one auth method | `authToken` cookie from the browser |
 | `DOCMOST_SESSION_PATH` | no | Session cache file |
+| `DOCMOST_CONFIG_FILE` | no | Explicit dotenv file to load at startup (default: `.env`, then `.env.local` in the working directory). |
 | `DOCMOST_READ_ONLY` | no | `true` / `1` / `yes` / `on` — mutating tools return an error; they stay listed. A typo fails at startup. |
 | `DOCMOST_TOOLSETS` | no | Comma list of tool groups to expose: `pages`, `spaces`, `comments`, `search`, `workspace`, `attachments`, `labels`, `members`, `favorites`, `admin`. Unset means all tools. An unknown name stops startup. |
 | `DOCMOST_TRANSPORT` | no | `stdio` (default) or `http` (Streamable HTTP). Aliases: `streamable-http`, `streamable_http`. |

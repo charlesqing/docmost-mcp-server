@@ -29,6 +29,11 @@ func run() (err error) {
 			err = fmt.Errorf("%v", r)
 		}
 	}()
+	// Load .env (working directory) before resolving config; process
+	// environment variables take precedence over file values.
+	if path := config.ApplyDotEnv(); path != "" {
+		fmt.Fprintf(os.Stderr, "[docmost-mcp-server] loaded environment from %s\n", path)
+	}
 	cfg := config.Load()
 	client := core.NewClient(cfg)
 	if cfg.Transport == "http" {
