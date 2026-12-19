@@ -5,6 +5,24 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - v0.2.0
+
+### Changed
+
+- **The Go implementation is now the only implementation.** `go/{cmd,internal,go.mod,go.sum}` moved to the repository root (module path `github.com/charlesqing/docmost-mcp-server`), and the TypeScript implementation (`src/`, `package.json`, `tsconfig.json`, `npm` tooling) was removed — install and deploy are now a single static binary with no Node runtime. The TS sources remain reachable in git history; the port plan is documented in `docs/go-rewrite-plan.md`.
+- Client-side Node utilities that talk to the MCP HTTP endpoint are kept: `scripts/publish-article.mjs` and `scripts/http-e2e.mjs` work unchanged against the Go binary.
+- `deploy/docmost-mcp.service` now execs `/opt/docmost-mcp/docmost-mcp` instead of a Node process.
+- README rewritten for the Go build (`go build ./cmd/docmost-mcp`), cross-compilation and binary-based MCP client configs; test counts updated to the 106-test Go suite.
+
+### Fixed (Go port, found during the test-parity audit)
+
+- `util.ApplyEdits` no longer re-panics from its `recover` path (named return value).
+- `util.Items` serializes as `{"items":[…],"meta":…}` (was missing JSON tags).
+- The HTTP session cap (`DOCMOST_HTTP_MAX_SESSIONS`) is now enforced by a session-gate middleware: full at `initialize` returns a JSON-RPC 503 error; explicit `DELETE /mcp` frees the slot.
+- `search_pages` enforces the `offset ≤ 200` server bound locally.
+- `export_page` / `export_space` validate `output_path` before issuing the export request.
+- `/healthz` is now behind the same Host allowlist as `/mcp` (still unauthenticated).
+
 ## [0.1.2] - 2026-12-19
 
 ### Verified compatibility

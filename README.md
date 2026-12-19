@@ -4,30 +4,27 @@
 
 Model Context Protocol server for self-hosted [Docmost](https://docmost.com) **Community / Open Source Edition**.
 
-> **Fork notice:** This project is a fork of [dilruwanm/docmost-community-mcp](https://github.com/dilruwanm/docmost-community-mcp), developed and maintained by [charlesqing](https://github.com/charlesqing) at [charlesqing/docmost-mcp-server](https://github.com/charlesqing/docmost-mcp-server). It builds on the upstream MCP tool set and adds safety hardening (untrusted-content envelope, write-verification, markdown-loss hints, busy-page protection, `dry_run`) plus a Streamable HTTP transport, while staying dependency-light. Credit for the original design and implementation goes to the upstream authors; see [LICENSE](LICENSE) and [CHANGELOG](CHANGELOG.md).
+> **Fork notice:** This project is a fork of [dilruwanm/docmost-community-mcp](https://github.com/dilruwanm/docmost-community-mcp), developed and maintained by [charlesqing](https://github.com/charlesqing) at [charlesqing/docmost-mcp-server](https://github.com/charlesqing/docmost-mcp-server). It builds on the upstream MCP tool set and adds safety hardening (untrusted-content envelope, write-verification, markdown-loss hints, busy-page protection, `dry_run`) plus a Streamable HTTP transport. Credit for the original design and implementation goes to the upstream authors; see [LICENSE](LICENSE) and [CHANGELOG](CHANGELOG.md).
+
+> **Implementation:** from v0.2.0 the server is written in **Go** — a single static binary, no Node/npm runtime. The original TypeScript implementation was removed in the v0.2.0 restructure (see git history for the 1:1 port, and `docs/go-rewrite-plan.md` for the port design).
 
 Official Docmost MCP and API keys are Enterprise-only. This server talks to the same internal HTTP API the Docmost web app uses, so you can search, read, write, and organize a CE wiki from Cursor, Claude, or any MCP client.
 
-Requires **Docmost v0.80.1+** for body writes (v0.80.1 fixed CVE-2026-48073, where a REST write could report success without persisting). Latest verified target is **v0.98.1 CE** (Docker `docmost:0.98.1`). Verified on 2026-12-19: 101 unit tests, 58 tools, 6 prompts, 2 resources, plus a 22-check live Streamable HTTP probe against v0.98.1; the two new space-trash tools were probed separately on the same instance. `format: "json"` writes round-trip ProseMirror attributes and block ids unchanged. See [Known limits](#known-limits) for what that probe does not cover.
+Requires **Docmost v0.80.1+** for body writes (v0.80.1 fixed CVE-2026-48073, where a REST write could report success without persisting). Latest verified target is **v0.98.1 CE** (Docker `docmost:0.98.1`). Verified on 2026-12-19: 106 Go unit tests, 58 tools, 6 prompts, 2 resources, plus a 22-check live Streamable HTTP probe against v0.98.1; the two new space-trash tools were probed separately on the same instance. `format: "json"` writes round-trip ProseMirror attributes and block ids unchanged. See [Known limits](#known-limits) for what that probe does not cover.
 
 Safety features borrowed from [docmost-mcp-remote](https://github.com/bbik52/docmost-mcp-remote), kept lightweight (zero new dependencies): wiki text is wrapped in an untrusted-content envelope, body writes are verified by re-reading, Markdown loss is reported, full replaces are refused if someone else just saved, and `dry_run` previews changes. Each is switchable via environment variables.
 
 ## Install
 
-This fork is distributed from GitHub, not published to npm. Install from the repository:
-
-```bash
-npx -y github:charlesqing/docmost-mcp-server
-```
-
-Or clone and build (Node 20+):
+Build from source with Go 1.25+ (no runtime dependencies; the binary is self-contained):
 
 ```bash
 git clone https://github.com/charlesqing/docmost-mcp-server.git
 cd docmost-mcp-server
-npm install       # the prepare script compiles TypeScript into dist/
-npm run build
+go build -ldflags "-X github.com/charlesqing/docmost-mcp-server/internal/version.PackageVersion=v0.2.0" -o docmost-mcp ./cmd/docmost-mcp
 ```
+
+The result is a single ~13 MB executable. Cross-compile for your server with `GOOS=linux GOARCH=amd64 go build ...` (also `windows`/`darwin`, `arm64`).
 
 ## What you get
 
@@ -78,7 +75,7 @@ These are deliberately lightweight: no new runtime dependencies, no database, no
   "edits": [
     { "mode": "replace_text", "old_text": "v1.0", "new_text": "v1.1" },
     { "mode": "replace_section", "heading": "## Status", "markdown": "Shipped." },
-    { "mode": "insert_in_section", "heading": "Install", "markdown": "Requires Node 20." }
+    { "mode": "insert_in_section", "heading": "Install", "markdown": "Run the installer script." }
   ]
 }
 ```
@@ -138,7 +135,7 @@ Set `DOCMOST_TRANSPORT=http` to serve the same tools over [MCP Streamable HTTP](
 DOCMOST_URL=http://127.0.0.1:3000 \
 DOCMOST_EMAIL=admin@example.com DOCMOST_PASSWORD=secret \
 DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
-node dist/index.js
+./docmost-mcp
 ```
 
 ```json
@@ -172,20 +169,20 @@ The Host allowlist checks the `Host` header of **clients calling the MCP endpoin
 
 ### Live HTTP probe
 
-`scripts/http-e2e.mjs` checks a running endpoint against a real Docmost instance: health/auth/Host-header/session guards, `initialize`, `tools/list`, `prompts/list`, `resources/list`, and a create → read → edit → dry-run → delete page round trip. It reads `DOCMOST_HTTP_TOKEN` from the environment or the project-root `.env` (falling back to the current working directory's `.env`).
+`scripts/http-e2e.mjs` checks a running endpoint against a real Docmost instance: health/auth/Host-header/session guards, `initialize`, `tools/list`, `prompts/list`, `resources/list`, and a create → read → edit → dry-run → delete page round trip. It reads `DOCMOST_HTTP_TOKEN` from the environment or the project-root `.env` (falling back to the current working directory's `.env`). It is a plain Node script that talks to the MCP endpoint like any client — no dependencies, works against the Go binary.
 
 ```bash
-npm run test:e2e                                             # 127.0.0.1:3001
-MCP_BASE_URL=http://mcp.example.com:3001 npm run test:e2e
+node scripts/http-e2e.mjs                                        # 127.0.0.1:3001
+MCP_BASE_URL=http://mcp.example.com:3001 node scripts/http-e2e.mjs
 ```
 
-`npm test` is offline (stub/in-memory); `npm run test:e2e` needs a running endpoint and a reachable Docmost instance, and creates then deletes one test page. The probe always tries to close its session and test page even when a check fails.
+`go test ./...` is fully offline (fake API + in-memory transports); the probe needs a running endpoint and a reachable Docmost instance, and creates then deletes one test page. It always tries to close its session and test page even when a check fails.
 
 ### Linux deployment files
 
-`deploy/docmost-mcp.service` is an example systemd unit: it loads `/opt/docmost-mcp/.env`, runs `node /opt/docmost-mcp/dist/index.js`, and restarts on failure. Copy it to `/etc/systemd/system/`, then `systemctl daemon-reload && systemctl enable --now docmost-mcp`. Adjust the Node path and install directory for your host.
+`deploy/docmost-mcp.service` is an example systemd unit: it loads `/opt/docmost-mcp/.env`, runs the Go binary at `/opt/docmost-mcp/docmost-mcp`, and restarts on failure. Copy a cross-compiled binary there, then `systemctl daemon-reload && systemctl enable --now docmost-mcp`.
 
-That unit currently has no `User=`/`Group=`, so systemd runs it as **root**, and the Node path is host-specific. For production, create a dedicated service user, set `User=`/`Group=`, `UMask=0077`, `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, a memory cap, and make `.env` (0600) owned by that user. `.env.example` mirrors the live configuration with credentials replaced by placeholders; never commit a real token — rotate it if that happens.
+That unit currently has no `User=`/`Group=`, so systemd runs it as **root**. For production, create a dedicated service user, set `User=`/`Group=`, `UMask=0077`, `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, a memory cap, and make `.env` (0600) owned by that user. `.env.example` mirrors the live configuration with credentials replaced by placeholders; never commit a real token — rotate it if that happens.
 
 ## Cursor
 
@@ -195,8 +192,7 @@ Add to `.cursor/mcp.json` or `~/.cursor/mcp.json`:
 {
   "mcpServers": {
     "docmost": {
-      "command": "npx",
-      "args": ["-y", "github:charlesqing/docmost-mcp-server"],
+      "command": "/absolute/path/to/docmost-mcp",
       "env": {
         "DOCMOST_URL": "https://docs.example.com",
         "DOCMOST_EMAIL": "you@example.com",
@@ -207,30 +203,14 @@ Add to `.cursor/mcp.json` or `~/.cursor/mcp.json`:
 }
 ```
 
-From a local clone:
-
-```json
-{
-  "mcpServers": {
-    "docmost": {
-      "command": "node",
-      "args": ["/absolute/path/to/docmost-mcp-server/dist/index.js"],
-      "env": {
-        "DOCMOST_URL": "https://docs.example.com",
-        "DOCMOST_EMAIL": "you@example.com",
-        "DOCMOST_PASSWORD": "your-password"
-      }
-    }
-  }
-}
-```
+For a remote instance already served over Streamable HTTP, use the `type: "http"` block from the [Streamable HTTP](#streamable-http) section instead.
 
 ## Claude Desktop / Claude Code
 
 Same `mcpServers` block as above. Claude Code:
 
 ```bash
-claude mcp add docmost --env DOCMOST_URL=https://docs.example.com --env DOCMOST_EMAIL=you@example.com --env DOCMOST_PASSWORD=secret -- npx -y github:charlesqing/docmost-mcp-server
+claude mcp add docmost --env DOCMOST_URL=https://docs.example.com --env DOCMOST_EMAIL=you@example.com --env DOCMOST_PASSWORD=secret -- /absolute/path/to/docmost-mcp
 ```
 
 ## Design notes

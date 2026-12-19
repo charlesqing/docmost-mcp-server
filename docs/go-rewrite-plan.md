@@ -1,6 +1,6 @@
 # Go 重写方案：docmost-mcp-server
 
-> 状态：方案（未实施）。目标是在 `go-rewrite` 分支用 Go 重构一个功能等价的 MCP server，核心收益是**单二进制、零运行时依赖**的部署形态。
+> 状态：**已完成**（2026-12-19）。Go 版在 `go-rewrite` 分支实现并通过 106 项测试与真机冒烟，v0.2.0 重构后已成为仓库根目录的唯一实现，TypeScript 版已移除（保留在 git 历史）。
 > 基线：当前 TypeScript 版本 v0.1.2，生产代码 5843 行，58 工具 / 6 prompts / 2 resources。
 
 ## 0. 为什么选 Go 而不是 Rust

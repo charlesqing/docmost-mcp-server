@@ -1,4 +1,4 @@
-> Fork note: this is the upstream design document from `dilruwanm/docmost-community-mcp`, kept for historical reference. Tool names and APIs still apply to this fork; package/binary/repository names were changed to `docmost-mcp-server` / `charlesqing`. Some line-number references reflect the upstream source layout and may be stale.
+> Fork note: this is the upstream design document from `dilruwanm/docmost-community-mcp`, kept for historical reference. Tool names and APIs still apply to this fork; package/binary/repository names were changed to `docmost-mcp-server` / `charlesqing`. Some line-number references reflect the upstream source layout and may be stale. Since v0.2.0 the implementation is Go (`cmd/`, `internal/`); references to `src/` describe the retired TypeScript version that the Go port replicates 1:1 (port plan: `docs/go-rewrite-plan.md`).
 
 # Spec: Partial page updates, AI token-cost savings, release 1.1.0
 

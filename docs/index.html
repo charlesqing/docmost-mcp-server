@@ -169,9 +169,11 @@
       <h2><span class="hash">#</span>Install</h2>
       <ol class="steps">
         <li>
-          <h3>Run with npx</h3>
-          <p>Distributed from GitHub, not npm. Node 20+ required.</p>
-          <pre><code>npx -y github:charlesqing/docmost-mcp-server</code></pre>
+          <h3>Build the binary</h3>
+          <p>Single static Go binary — no Node/npm runtime. Go 1.25+ to build.</p>
+          <pre><code>git clone https://github.com/charlesqing/docmost-mcp-server.git
+cd docmost-mcp-server
+go build -o docmost-mcp ./cmd/docmost-mcp</code></pre>
         </li>
         <li>
           <h3>Configure your MCP client</h3>
@@ -179,8 +181,7 @@
           <pre><code>{
   "mcpServers": {
     "docmost": {
-      "command": "npx",
-      "args": ["-y", "github:charlesqing/docmost-mcp-server"],
+      "command": "/absolute/path/to/docmost-mcp",
       "env": {
         "DOCMOST_URL": "https://docs.example.com",
         "DOCMOST_EMAIL": "you@example.com",
@@ -189,13 +190,6 @@
     }
   }
 }</code></pre>
-        </li>
-        <li>
-          <h3>Or clone and build</h3>
-          <pre><code>git clone https://github.com/charlesqing/docmost-mcp-server.git
-cd docmost-mcp-server
-npm install       # prepare script compiles TypeScript into dist/
-npm run build</code></pre>
         </li>
       </ol>
       <p class="note">
@@ -240,7 +234,7 @@ npm run build</code></pre>
       <pre><code>DOCMOST_URL=http://127.0.0.1:3000 \
 DOCMOST_EMAIL=admin@example.com DOCMOST_PASSWORD=secret \
 DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
-node dist/index.js</code></pre>
+./docmost-mcp</code></pre>
       <p class="sub" style="margin-top:20px">
         Stateful sessions get an <code>mcp-session-id</code> header and a 30-minute idle TTL.
         <code>GET /healthz</code> is unauthenticated for liveness probes; <code>DELETE /mcp</code> ends a session.
