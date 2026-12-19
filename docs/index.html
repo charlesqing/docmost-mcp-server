@@ -256,7 +256,29 @@ cp .env.example .env
 <span class="c"># Serve MCP over Streamable HTTP on port 3001</span>
 ./docmost-mcp-server</pre>
     </div>
-    <p class="section-sub" style="margin:10px 0 0;font-size:13px">Newer versions are published on the <a href="https://github.com/charlesqing/docmost-mcp-server/releases">releases page</a> — just swap the version in the URL. Asset naming follows <code>docmost-mcp-server-vX.Y.Z-linux-{amd64,arm64}.tar.gz</code>.</p>
+    <p class="section-sub" style="margin:10px 0 0;font-size:13px">Newer versions are published on the <a href="https://github.com/charlesqing/docmost-mcp-server/releases">releases page</a> — just swap the version in the URL. Asset naming follows <code>docmost-mcp-server-vX.Y.Z-linux-{amd64,arm64}.tar.gz</code> / <code>-windows-amd64.zip</code>.</p>
+
+    <h3 style="margin:28px 0 12px;font-size:17px">Option 1b · Windows <span class="pill">POWERSHELL</span></h3>
+    <div class="code-wrap">
+      <span class="code-label">PowerShell — windows-amd64</span>
+<pre><span class="c"># Download and unpack</span>
+Invoke-WebRequest https://github.com/charlesqing/docmost-mcp-server/releases/download/v0.2.2/docmost-mcp-server-v0.2.2-windows-amd64.zip -OutFile docmost-mcp-server.zip
+Expand-Archive docmost-mcp-server.zip
+cd docmost-mcp-server-v0.2.2-windows-amd64
+
+<span class="c"># Configure — the binary loads .env from its working directory</span>
+Copy-Item .env.example .env
+notepad .env
+<span class="c"># Fill in DOCMOST_URL + DOCMOST_EMAIL / DOCMOST_PASSWORD;</span>
+<span class="c"># keep DOCMOST_TRANSPORT commented out for stdio (local MCP clients)</span>
+
+<span class="c"># Run over stdio</span>
+.\docmost-mcp-server.exe
+
+<span class="c"># Or serve Streamable HTTP: uncomment the DOCMOST_TRANSPORT=http block,</span>
+<span class="c"># set DOCMOST_HTTP_TOKEN, run again → http://127.0.0.1:3001/mcp</span></pre>
+    </div>
+    <p class="section-sub" style="margin:10px 0 0;font-size:13px">In MCP client configs point <code>command</code> at the exe with escaped backslashes, e.g. <code>"C:\\tools\\docmost-mcp-server\\docmost-mcp-server.exe"</code> — keep the <code>env</code> block since the client's working directory may differ. Windows Defender may prompt on first run of the unsigned binary; allow it.</p>
 
     <h3 style="margin:28px 0 12px;font-size:17px">Option 2 · Build from source</h3>
     <div class="code-wrap">

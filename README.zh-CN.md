@@ -25,6 +25,23 @@ tar xzf docmost-mcp-server-v0.2.0-linux-amd64.tar.gz
 cd docmost-mcp-server-linux-amd64
 ```
 
+**Windows** 提供 `docmost-mcp-server-vX.Y.Z-windows-amd64.zip`，同样三件套（`docmost-mcp-server.exe` + `.env.example` + systemd 示例 unit——unit 在 Windows 上仅作参考）。PowerShell：
+
+```powershell
+Expand-Archive docmost-mcp-server-v0.2.2-windows-amd64.zip
+cd docmost-mcp-server-v0.2.2-windows-amd64
+
+# 配置——二进制自动从工作目录加载 .env
+Copy-Item .env.example .env
+notepad .env    # 填写 DOCMOST_URL 和 DOCMOST_EMAIL / DOCMOST_PASSWORD
+
+# stdio 模式，供本地 MCP 客户端（Cursor、Claude Desktop 等）使用：
+# 确保 DOCMOST_TRANSPORT 已注释或删除，然后
+.\docmost-mcp-server.exe
+```
+
+若要改用 Streamable HTTP，取消 `.env` 中 `DOCMOST_TRANSPORT=http` 块的注释，设置 `DOCMOST_HTTP_TOKEN`（PowerShell 生成：`-join ((1..64) | ForEach-Object { '{0:x}' -f (Get-Random -Max 16) })`），再运行 `.\docmost-mcp-server.exe`——监听 `http://127.0.0.1:3001/mcp`。Windows Defender 可能会对未签名的二进制弹窗，选择允许即可。
+
 **或从源码构建**（需 Go 1.25+，无运行时依赖，二进制自包含）：
 
 ```bash
@@ -217,12 +234,26 @@ MCP_BASE_URL=http://mcp.example.com:3001 node scripts/http-e2e.mjs
 
 远程实例已通过 Streamable HTTP 提供服务时，请改用 [Streamable HTTP](#streamable-http) 一节的 `type: "http"` 配置块。
 
+**Windows：** `command` 指向解压出的 exe，反斜杠需要转义：
+
+```json
+"command": "C:\\tools\\docmost-mcp-server\\docmost-mcp-server.exe"
+```
+
+客户端配置里请保留 `env` 块——客户端启动二进制时的工作目录不保证是 exe 所在目录，同目录的 `.env` 可能不会被读到。如确需使用 `.env`，可在同一 `env` 块里把 `DOCMOST_CONFIG_FILE` 设为其绝对路径。
+
 ## Claude Desktop / Claude Code
 
 与上面的 `mcpServers` 配置块相同。Claude Code：
 
 ```bash
 claude mcp add docmost --env DOCMOST_URL=https://docs.example.com --env DOCMOST_EMAIL=you@example.com --env DOCMOST_PASSWORD=secret -- /absolute/path/to/docmost-mcp-server
+```
+
+Windows / PowerShell 下的 Claude Code：
+
+```powershell
+claude mcp add docmost --env DOCMOST_URL=https://docs.example.com --env DOCMOST_EMAIL=you@example.com --env DOCMOST_PASSWORD=secret -- C:\tools\docmost-mcp-server\docmost-mcp-server.exe
 ```
 
 ## 设计说明

@@ -25,6 +25,23 @@ tar xzf docmost-mcp-server-v0.2.0-linux-amd64.tar.gz
 cd docmost-mcp-server-linux-amd64
 ```
 
+**Windows** ships as `docmost-mcp-server-vX.Y.Z-windows-amd64.zip` with the same trio (`docmost-mcp-server.exe` + `.env.example` + the systemd unit, which is informational on Windows). PowerShell:
+
+```powershell
+Expand-Archive docmost-mcp-server-v0.2.2-windows-amd64.zip
+cd docmost-mcp-server-v0.2.2-windows-amd64
+
+# Configure — the binary loads .env from its working directory automatically
+Copy-Item .env.example .env
+notepad .env    # set DOCMOST_URL and DOCMOST_EMAIL / DOCMOST_PASSWORD
+
+# stdio, for local MCP clients (Cursor, Claude Desktop, ...):
+# make sure DOCMOST_TRANSPORT is commented out or removed, then
+.\docmost-mcp-server.exe
+```
+
+To serve Streamable HTTP instead, uncomment the `DOCMOST_TRANSPORT=http` block in `.env`, set `DOCMOST_HTTP_TOKEN` (PowerShell: `-join ((1..64) | ForEach-Object { '{0:x}' -f (Get-Random -Max 16) })`), and run `.\docmost-mcp-server.exe` again — it listens on `http://127.0.0.1:3001/mcp`. Windows Defender may prompt on first run of an unsigned binary; allow it.
+
 **Or build from source** with Go 1.25+ (no runtime dependencies; the binary is self-contained):
 
 ```bash
@@ -217,12 +234,26 @@ Add to `.cursor/mcp.json` or `~/.cursor/mcp.json`:
 
 For a remote instance already served over Streamable HTTP, use the `type: "http"` block from the [Streamable HTTP](#streamable-http) section instead.
 
+**Windows:** point `command` at the extracted exe and escape the backslashes:
+
+```json
+"command": "C:\\tools\\docmost-mcp-server\\docmost-mcp-server.exe"
+```
+
+Keep the `env` block in client configs — the working directory when a client launches the binary is not guaranteed, so the co-located `.env` may not be picked up. To use one anyway, set `DOCMOST_CONFIG_FILE` to its absolute path in the same `env` block.
+
 ## Claude Desktop / Claude Code
 
 Same `mcpServers` block as above. Claude Code:
 
 ```bash
 claude mcp add docmost --env DOCMOST_URL=https://docs.example.com --env DOCMOST_EMAIL=you@example.com --env DOCMOST_PASSWORD=secret -- /absolute/path/to/docmost-mcp-server
+```
+
+Claude Code on Windows / PowerShell:
+
+```powershell
+claude mcp add docmost --env DOCMOST_URL=https://docs.example.com --env DOCMOST_EMAIL=you@example.com --env DOCMOST_PASSWORD=secret -- C:\tools\docmost-mcp-server\docmost-mcp-server.exe
 ```
 
 ## Design notes

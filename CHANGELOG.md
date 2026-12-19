@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `.env.example` no longer ships an **active** `DOCMOST_TRANSPORT=http` block: copying it to `.env` silently switched the binary from stdio to an HTTP listener on port 3001 with a public placeholder token. The HTTP block is now commented out — stdio is the default experience, HTTP stays a deliberate opt-in. (Releases up to v0.2.2 ship the old example; comment out or remove the `DOCMOST_TRANSPORT` block after `cp .env.example .env`.)
+
+### Added
+
+- **Windows install docs**: README (both languages) and the site now cover the `windows-amd64.zip` — download, `Expand-Archive`, `.env` setup, stdio/HTTP start, Defender note, and exe paths (escaped backslashes) in Cursor/Claude client configs.
+
 ## [0.2.2] - 2026-12-19
 
 ### Added
