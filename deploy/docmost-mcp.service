@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=/opt/docmost-mcp
 EnvironmentFile=/opt/docmost-mcp/.env
-ExecStart=/usr/local/node-v24.13.0-linux-x64/bin/node /opt/docmost-mcp/dist/index.js
+ExecStart=/opt/docmost-mcp/docmost-mcp
 Restart=on-failure
 RestartSec=3
 
