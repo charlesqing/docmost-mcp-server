@@ -69,8 +69,13 @@ func RunHTTP(cfg config.Config, client *core.Client) error {
 	mcpHandler := server.NewStreamableHTTPServer(s, opts...)
 
 	mux := http.NewServeMux()
-	// Liveness probe is deliberately unauthenticated so load balancers can use it.
+	// Liveness probe skips auth (for load balancers) but honours the Host
+	// allowlist, like the TS server.
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if !hostAllowed(r, httpCfg) {
+			writeJSONRPCError(w, http.StatusForbidden, -32000, "Forbidden Host header")
+			return
+		}
 		w.Header().Set("content-type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprint(w, `{"status":"ok"}`)

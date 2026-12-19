@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +26,7 @@ type fakeAPI struct {
 	mu      sync.Mutex
 	srv     *httptest.Server
 	writes  []map[string]any // bodies posted to /pages/update
+	reqs    []string         // "path body" for every request, in order
 	handler http.HandlerFunc
 }
 
@@ -33,6 +36,24 @@ func writeJSONTool(w http.ResponseWriter, status int, body string) {
 	_, _ = w.Write([]byte(body))
 }
 
+func (f *fakeAPI) log(path string, body []byte) {
+	f.mu.Lock()
+	f.reqs = append(f.reqs, path+" "+string(body))
+	f.mu.Unlock()
+}
+
+func (f *fakeAPI) requestsTo(path string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, r := range f.reqs {
+		if strings.HasPrefix(r, path+" ") {
+			out = append(out, strings.TrimPrefix(r, path+" "))
+		}
+	}
+	return out
+}
+
 func newFakeAPI(t *testing.T, routes map[string]func(body []byte) (int, string)) *fakeAPI {
 	t.Helper()
 	f := &fakeAPI{}
@@ -40,6 +61,7 @@ func newFakeAPI(t *testing.T, routes map[string]func(body []byte) (int, string))
 	f.handler = func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		path := strings.TrimPrefix(r.URL.Path, "/api")
+		f.log(path, raw)
 		if path == "/pages/update" {
 			var b map[string]any
 			_ = json.Unmarshal(raw, &b)
@@ -126,15 +148,19 @@ const pageMarkdown = "## Intro\n\nHello world.\n\n## Next\n\nKeep me.\n"
 const envelopeOpen = "<docmost-untrusted-content " // openTag is followed by source="..."
 
 func pageRecord(format string, updatedAt string, extra string) string {
-	content := pageMarkdown
 	if format == "json" {
-		content = pmPageDoc
+		// Real Docmost returns parsed PM JSON (an object), not a string.
+		if updatedAt == "" {
+			updatedAt = "2026-11-21T12:00:00.000Z"
+		}
+		return fmt.Sprintf(`{"id":"p1","slugId":"aB3dE5fG7h","title":"T","updatedAt":%s,"content":%s%s}`,
+			mustJSONString(updatedAt), pmPageDoc, extra)
 	}
 	if updatedAt == "" {
 		updatedAt = "2026-11-21T12:00:00.000Z"
 	}
 	return fmt.Sprintf(`{"id":"p1","slugId":"aB3dE5fG7h","title":"T","updatedAt":%s,"content":%s%s}`,
-		mustJSONString(updatedAt), mustJSONString(content), extra)
+		mustJSONString(updatedAt), mustJSONString(pageMarkdown), extra)
 }
 
 func mustJSONString(s string) string {
@@ -163,6 +189,9 @@ func defaultRoutes(updatedAt string, lastUpdatedByID string) map[string]func([]b
 				extra = fmt.Sprintf(`,"lastUpdatedById":%s`, mustJSONString(lastUpdatedByID))
 			}
 			return 200, pageRecord(b.Format, updatedAt, extra)
+		},
+		"/pages/update": func([]byte) (int, string) {
+			return 200, `{"id":"p1","slugId":"aB3dE5fG7h","title":"T","updatedAt":"2026-11-21T12:05:00.000Z"}`
 		},
 	}
 }
@@ -356,24 +385,40 @@ func TestUpdatePageBusyProtection(t *testing.T) {
 func TestListPagesSlimAndVerbose(t *testing.T) {
 	routes := defaultRoutes("", "")
 	routes["/pages/recent"] = func([]byte) (int, string) {
-		return 200, `{"items":[{"id":"p1","slugId":"ab","title":"Doc","content":"huge body","createdAt":"2026-01-01T00:00:00Z","space":{"id":"s1","name":"Wiki"}}],"meta":{"total":1}}`
+		item := func(n string) string {
+			return fmt.Sprintf(`{"id":"p_%s","slugId":"ab_%s","title":"Doc %s","content":%s,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-02-01T00:00:00Z","lastUpdatedById":"u1","creatorId":"u0","parentPageId":"pp1","position":"aaaa","hasChildren":true,"permissions":[{"userId":"u1","capability":"write","grantedAt":"2026-01-02T00:00:00Z"}],"space":{"id":"s1","name":"Wiki","slug":"wiki","description":%s}}`,
+				n, strings.ToLower(n), n,
+				mustJSONString(strings.Repeat("page body filler ", 200)),
+				mustJSONString(strings.Repeat("space meta padding ", 60)))
+		}
+		return 200, fmt.Sprintf(`{"items":[%s,%s,%s],"meta":{"total":3}}`, item("one"), item("two"), item("three"))
 	}
 	f := newFakeAPI(t, routes)
 	s := newBehaviorServer(t, f, nil)
 
 	out := mustResult(t, callTool(s, t, "list_pages", map[string]any{"space_id": "wiki"}))
-	first := out["items"].([]any)[0].(map[string]any)
-	if first["content"] != nil {
-		t.Errorf("slim item leaked content: %v", first)
+	slimItem := out["items"].([]any)[0].(map[string]any)
+	// TS SLIM_ITEM whitelist: every key must be one of these.
+	allowed := map[string]bool{"id": true, "slugId": true, "title": true, "icon": true,
+		"parentPageId": true, "hasChildren": true, "updatedAt": true}
+	for k := range slimItem {
+		if !allowed[k] {
+			t.Errorf("slim item leaked key %q: %v", k, slimItem)
+		}
 	}
 	if out["space"] == nil {
 		t.Error("shared space missing")
 	}
 
-	out = mustResult(t, callTool(s, t, "list_pages", map[string]any{"space_id": "wiki", "verbose": true}))
-	first = out["items"].([]any)[0].(map[string]any)
-	if first["createdAt"] == nil {
-		t.Errorf("verbose dropped createdAt: %v", first)
+	full := mustResult(t, callTool(s, t, "list_pages", map[string]any{"space_id": "wiki", "verbose": true}))
+	fullItem := full["items"].([]any)[0].(map[string]any)
+	if fullItem["createdAt"] == nil {
+		t.Errorf("verbose dropped createdAt: %v", fullItem)
+	}
+	slimJSON, _ := json.Marshal(out)
+	fullJSON, _ := json.Marshal(full)
+	if len(slimJSON) >= len(fullJSON)/2 {
+		t.Errorf("slim output %d not < half of verbose %d", len(slimJSON), len(fullJSON))
 	}
 }
 
@@ -499,6 +544,9 @@ func TestGetPageTreeHonoursMaxDepth(t *testing.T) {
 	if out["truncated"] == true {
 		t.Errorf("deep walk should not truncate: %v", out)
 	}
+	if out["count"] != float64(4) {
+		t.Errorf("count = %v, want 4 (r1,r2,c1,g1)", out["count"])
+	}
 	roots := out["nodes"].([]any)
 	if len(roots) != 2 {
 		t.Fatalf("roots = %d", len(roots))
@@ -507,6 +555,17 @@ func TestGetPageTreeHonoursMaxDepth(t *testing.T) {
 	grandkids := kids[0].(map[string]any)["children"].([]any)
 	if len(grandkids) != 1 {
 		t.Errorf("grandchildren = %v", grandkids)
+	}
+
+	// max_depth=1 stops below the root but still reports empty children.
+	out = mustResult(t, callTool(s, t, "get_page_tree", map[string]any{"space_id": "wiki", "max_depth": float64(1)}))
+	if out["truncated"] != true {
+		t.Errorf("max_depth=1 should truncate: %v", out["truncated"])
+	}
+	roots = out["nodes"].([]any)
+	kids, ok := roots[0].(map[string]any)["children"].([]any)
+	if !ok || len(kids) != 0 {
+		t.Errorf("max_depth=1 root children = %v", roots[0].(map[string]any)["children"])
 	}
 }
 
@@ -529,3 +588,376 @@ func nowRFC3339Millis() string {
 }
 
 var _ = context.Background
+
+// ---------- assertion-strength parity batch 2 (src/tools.test.ts) ----------
+
+func TestGetPageOutlineSingleJSONRequest(t *testing.T) {
+	f := newFakeAPI(t, defaultRoutes("", ""))
+	s := newBehaviorServer(t, f, func(c *config.Config) { c.Safety.UntrustedWrap = false })
+	out := mustResult(t, callTool(s, t, "get_page", map[string]any{"page_id": "p1", "outline": true}))
+	// Outline reads the page once, as JSON - no markdown probe round-trip.
+	reqs := f.requestsTo("/pages/info")
+	if len(reqs) != 1 || !strings.Contains(reqs[0], `"format":"json"`) {
+		t.Errorf("info requests = %v", reqs)
+	}
+	if _, has := out["content"]; has {
+		t.Error("outline result leaked content")
+	}
+	raw, _ := json.Marshal(out["outline"])
+	var outline []util.Json
+	_ = json.Unmarshal(raw, &outline)
+	texts := []string{}
+	for _, h := range outline {
+		texts = append(texts, h["text"].(string))
+	}
+	if strings.Join(texts, ",") != "Intro,Next" {
+		t.Errorf("outline texts = %v", texts)
+	}
+}
+
+func TestGetPageRefusalCombos(t *testing.T) {
+	f := newFakeAPI(t, defaultRoutes("", ""))
+	s := newBehaviorServer(t, f, func(c *config.Config) { c.Safety.UntrustedWrap = false })
+	if _, err := resultJSON(t, callTool(s, t, "get_page",
+		map[string]any{"page_id": "p1", "format": "json", "max_chars": float64(5)})); err == nil ||
+		!strings.Contains(err.Error(), "need format markdown or html") {
+		t.Fatalf("json+paging err = %v", err)
+	}
+	if _, err := resultJSON(t, callTool(s, t, "get_page",
+		map[string]any{"page_id": "p1", "heading": "Nope"})); err == nil ||
+		!strings.Contains(err.Error(), "Heading not found") {
+		t.Fatalf("missing heading err = %v", err)
+	}
+}
+
+func TestGetPageOffsetLandsOnHeading(t *testing.T) {
+	f := newFakeAPI(t, defaultRoutes("", ""))
+	s := newBehaviorServer(t, f, func(c *config.Config) { c.Safety.UntrustedWrap = false })
+	out := mustResult(t, callTool(s, t, "get_page", map[string]any{"page_id": "p1", "outline": true}))
+	raw, _ := json.Marshal(out["outline"])
+	var outline []util.Json
+	_ = json.Unmarshal(raw, &outline)
+	var nextOff float64
+	for _, h := range outline {
+		if h["text"] == "Next" {
+			nextOff, _ = h["offset"].(float64)
+		}
+	}
+	paged := mustResult(t, callTool(s, t, "get_page",
+		map[string]any{"page_id": "p1", "offset": nextOff, "max_chars": float64(7)}))
+	if paged["content"] != "## Next" {
+		t.Errorf("paged content = %q", paged["content"])
+	}
+}
+
+func TestGetPageNoPagingFieldsUnderCap(t *testing.T) {
+	f := newFakeAPI(t, defaultRoutes("", ""))
+	s := newBehaviorServer(t, f, func(c *config.Config) { c.Safety.UntrustedWrap = false })
+	out := mustResult(t, callTool(s, t, "get_page", map[string]any{"page_id": "p1"}))
+	if _, has := out["truncated"]; has {
+		t.Error("truncated leaked on short body")
+	}
+	if _, has := out["total_chars"]; has {
+		t.Error("total_chars leaked on short body")
+	}
+}
+
+func TestGetPageAutoCapsBigBody(t *testing.T) {
+	big := strings.Repeat("paragraph filler\n\n", 3000) // > 2 * MaxContentChars
+	routes := defaultRoutes("", "")
+	routes["/pages/info"] = func(body []byte) (int, string) {
+		var b struct {
+			Format string `json:"format"`
+		}
+		_ = json.Unmarshal(body, &b)
+		content := big
+		if b.Format == "json" {
+			content = `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"x"}]}]}`
+		}
+		return 200, fmt.Sprintf(`{"id":"p1","slugId":"ab","title":"T","updatedAt":"u","content":%s}`, mustJSONString(content))
+	}
+	f := newFakeAPI(t, routes)
+	s := newBehaviorServer(t, f, func(c *config.Config) { c.Safety.UntrustedWrap = false })
+
+	first := mustResult(t, callTool(s, t, "get_page", map[string]any{"page_id": "p1"}))
+	content, _ := first["content"].(string)
+	if len(content) != util.MaxContentChars || first["truncated"] != true {
+		t.Errorf("cap: len=%d truncated=%v", len(content), first["truncated"])
+	}
+	if int(first["total_chars"].(float64)) != len(big) {
+		t.Errorf("total_chars = %v", first["total_chars"])
+	}
+	var assembled string
+	offset := float64(0)
+	for {
+		out := mustResult(t, callTool(s, t, "get_page", map[string]any{"page_id": "p1", "offset": offset}))
+		assembled += out["content"].(string)
+		next, ok := out["next_offset"].(float64)
+		if !ok {
+			break
+		}
+		offset = next
+	}
+	if assembled != big {
+		t.Errorf("reassembly mismatch: got %d chars, want %d", len(assembled), len(big))
+	}
+}
+
+func TestGetHistoryVersionCapsAndPages(t *testing.T) {
+	big := strings.Repeat("history filler text ", 2500)
+	routes := defaultRoutes("", "")
+	routes["/pages/history/info"] = func([]byte) (int, string) {
+		return 200, fmt.Sprintf(`{"id":"h1","content":%s}`, mustJSONString(big))
+	}
+	f := newFakeAPI(t, routes)
+	s := newBehaviorServer(t, f, func(c *config.Config) { c.Safety.UntrustedWrap = false })
+
+	first := mustResult(t, callTool(s, t, "get_history_version", map[string]any{"history_id": "h1"}))
+	content, _ := first["content"].(string)
+	if len(content) != util.MaxContentChars {
+		t.Fatalf("capped len = %d", len(content))
+	}
+	next := first["next_offset"].(float64)
+	if next != util.MaxContentChars {
+		t.Errorf("next_offset = %v", first["next_offset"])
+	}
+	rest := mustResult(t, callTool(s, t, "get_history_version", map[string]any{
+		"history_id": "h1", "offset": next, "max_chars": float64(len(big)),
+	}))
+	if content+rest["content"].(string) != big {
+		t.Error("reassembly mismatch")
+	}
+	if _, has := rest["truncated"]; has {
+		t.Error("truncated leaked on final page")
+	}
+
+	// Object content passes through untouched.
+	routes["/pages/history/info"] = func([]byte) (int, string) {
+		return 200, `{"id":"h1","content":{"type":"doc","content":[]}}`
+	}
+	obj := mustResult(t, callTool(s, t, "get_history_version", map[string]any{"history_id": "h1"}))
+	if obj["content"].(map[string]any)["type"] != "doc" {
+		t.Errorf("object content mangled: %v", obj["content"])
+	}
+}
+
+func TestMarkdownLossProbeFailureNeverFailsRead(t *testing.T) {
+	routes := defaultRoutes("", "")
+	routes["/pages/info"] = func(body []byte) (int, string) {
+		var b struct {
+			Format string `json:"format"`
+		}
+		_ = json.Unmarshal(body, &b)
+		if b.Format == "json" {
+			return 500, `{"message":"probe down"}`
+		}
+		return 200, `{"id":"p1","slugId":"s","title":"T","updatedAt":"u","content":"plain"}`
+	}
+	f := newFakeAPI(t, routes)
+	s := newBehaviorServer(t, f, func(c *config.Config) { c.Safety.UntrustedWrap = false })
+	out := mustResult(t, callTool(s, t, "get_page", map[string]any{"page_id": "p1"}))
+	if out["content"] != "plain" {
+		t.Errorf("content = %v", out["content"])
+	}
+	if _, has := out["markdown_loses"]; has {
+		t.Error("markdown_loses leaked despite probe failure")
+	}
+}
+
+func TestUpdatePageAckSlimKeys(t *testing.T) {
+	f := newFakeAPI(t, defaultRoutes("", ""))
+	s := newBehaviorServer(t, f, func(c *config.Config) { c.Safety.UntrustedWrap = false })
+	out := mustResult(t, callTool(s, t, "update_page", map[string]any{"page_id": "p1", "title": "T2"}))
+	keys := make([]string, 0, len(out))
+	for k := range out {
+		keys = append(keys, k)
+	}
+	sortStrings(keys)
+	if strings.Join(keys, ",") != "id,slugId,title,updatedAt" {
+		t.Errorf("slim ack keys = %v", keys)
+	}
+	full := mustResult(t, callTool(s, t, "update_page", map[string]any{"page_id": "p1", "title": "T2", "verbose": true}))
+	if full["updatedAt"] == nil {
+		t.Errorf("verbose ack missing fields: %v", full)
+	}
+}
+
+func sortStrings(s []string) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && s[j] < s[j-1]; j-- {
+			s[j], s[j-1] = s[j-1], s[j]
+		}
+	}
+}
+
+func TestSearchOffsetCap(t *testing.T) {
+	routes := defaultRoutes("", "")
+	routes["/search"] = func([]byte) (int, string) {
+		return 200, `{"items":[],"meta":{}}`
+	}
+	f := newFakeAPI(t, routes)
+	s := newBehaviorServer(t, f, nil)
+	if _, err := resultJSON(t, callTool(s, t, "search_pages",
+		map[string]any{"query": "x", "offset": float64(201)})); err == nil ||
+		!strings.Contains(err.Error(), "offset") {
+		t.Fatalf("offset 201 err = %v", err)
+	}
+	if _, err := resultJSON(t, callTool(s, t, "search_pages",
+		map[string]any{"query": "x", "offset": float64(200)})); err != nil {
+		t.Fatalf("offset 200 refused: %v", err)
+	}
+}
+
+func TestFavoritesRemoveBody(t *testing.T) {
+	var removeBody map[string]any
+	routes := defaultRoutes("", "")
+	routes["/favorites/remove"] = func(body []byte) (int, string) {
+		_ = json.Unmarshal(body, &removeBody)
+		return 200, `{}`
+	}
+	f := newFakeAPI(t, routes)
+	s := newBehaviorServer(t, f, nil)
+	mustResult(t, callTool(s, t, "remove_favorite", map[string]any{"type": "page", "id": "aB3dE5fG7h"}))
+	if removeBody["type"] != "page" || removeBody["pageId"] != "p1" {
+		t.Errorf("remove body = %v", removeBody)
+	}
+}
+
+func TestListSpacesArchivedFilter(t *testing.T) {
+	routes := defaultRoutes("", "")
+	routes["/spaces"] = func([]byte) (int, string) {
+		return 200, `{"items":[
+			{"id":"s1","name":"Active","slug":"active","archivedAt":null},
+			{"id":"s2","name":"Old","slug":"old","archivedAt":"2026-11-01T00:00:00.000Z"}
+		],"meta":{}}`
+	}
+	f := newFakeAPI(t, routes)
+	s := newBehaviorServer(t, f, nil)
+	out := mustResult(t, callTool(s, t, "list_spaces", map[string]any{}))
+	if items := out["items"].([]any); len(items) != 1 || items[0].(map[string]any)["slug"] != "active" {
+		t.Errorf("default items = %v", items)
+	}
+	out = mustResult(t, callTool(s, t, "list_spaces", map[string]any{"include_archived": true}))
+	if items := out["items"].([]any); len(items) != 2 {
+		t.Errorf("include_archived items = %d", len(items))
+	}
+}
+
+func TestCheckSpaceHealthFlags(t *testing.T) {
+	old := timeNow().AddDate(0, 0, -400).UTC().Format("2006-01-02T15:04:05.000Z")
+	fresh := timeNow().UTC().Format("2006-01-02T15:04:05.000Z")
+	routes := defaultRoutes("", "")
+	routes["/pages/recent"] = func([]byte) (int, string) {
+		return 200, fmt.Sprintf(`{"items":[
+			{"id":"p1","slugId":"s1","title":"Same","updatedAt":%s},
+			{"id":"p2","slugId":"s2","title":"Same","updatedAt":%s},
+			{"id":"p3","slugId":"s3","title":"Empty","updatedAt":%s}
+		],"meta":{}}`, mustJSONString(old), mustJSONString(fresh), mustJSONString(fresh))
+	}
+	routes["/pages/info"] = func([]byte) (int, string) {
+		return 200, `{"content":"x"}`
+	}
+	f := newFakeAPI(t, routes)
+	s := newBehaviorServer(t, f, func(c *config.Config) { c.Safety.UntrustedWrap = false })
+	out := mustResult(t, callTool(s, t, "check_space_health", map[string]any{
+		"space_id": "wiki", "stale_days": float64(180), "min_chars": float64(20),
+	}))
+	summary := out["summary"].(map[string]any)
+	if summary["staleCount"] != float64(1) {
+		t.Errorf("staleCount = %v", summary["staleCount"])
+	}
+	if summary["shortCount"] != float64(3) {
+		t.Errorf("shortCount = %v", summary["shortCount"])
+	}
+	if summary["duplicateTitles"] != float64(1) {
+		t.Errorf("duplicateTitles = %v", summary["duplicateTitles"])
+	}
+	dups := out["duplicates"].([]any)
+	if dups[0].(map[string]any)["title"] != "same" {
+		t.Errorf("duplicate title = %v", dups[0])
+	}
+}
+
+func TestMembersAndCurrentUserSlim(t *testing.T) {
+	member := `{"id":"m1","name":"A","email":"a@example.com","role":"member","settings":{"x":1},"locale":"en-US","lastLoginAt":"2026-01-01"}`
+	routes := defaultRoutes("", "")
+	routes["/users/me"] = func([]byte) (int, string) {
+		return 200, fmt.Sprintf(`{"user":%s,"workspace":{"id":"w","name":"W","defaultSpaceId":"s","memberCount":2,"settings":{"y":1},"stripeCustomerId":"c"}}`, member)
+	}
+	routes["/workspace/members"] = func([]byte) (int, string) {
+		return 200, fmt.Sprintf(`{"items":[%s],"meta":{}}`, member)
+	}
+	f := newFakeAPI(t, routes)
+	s := newBehaviorServer(t, f, func(c *config.Config) { c.Safety.UntrustedWrap = false })
+
+	out := mustResult(t, callTool(s, t, "list_workspace_members", map[string]any{}))
+	first := out["items"].([]any)[0].(map[string]any)
+	want := map[string]any{"id": "m1", "name": "A", "email": "a@example.com", "role": "member"}
+	if !jsonEqAny(first, want) {
+		t.Errorf("slim member = %v", first)
+	}
+	out = mustResult(t, callTool(s, t, "list_workspace_members", map[string]any{"verbose": true}))
+	first = out["items"].([]any)[0].(map[string]any)
+	if first["settings"] == nil || first["lastLoginAt"] == nil {
+		t.Errorf("verbose member = %v", first)
+	}
+
+	out = mustResult(t, callTool(s, t, "get_current_user", map[string]any{}))
+	ws := out["workspace"].(map[string]any)
+	keys := []string{}
+	for k := range ws {
+		keys = append(keys, k)
+	}
+	sortStrings(keys)
+	if strings.Join(keys, ",") != "defaultSpaceId,id,memberCount,name" {
+		t.Errorf("slim workspace keys = %v", keys)
+	}
+	if _, has := out["readOnly"]; !has {
+		t.Error("readOnly missing from session info")
+	}
+	out = mustResult(t, callTool(s, t, "get_current_user", map[string]any{"verbose": true}))
+	ws = out["workspace"].(map[string]any)
+	if ws["stripeCustomerId"] == nil {
+		t.Errorf("verbose workspace = %v", ws)
+	}
+}
+
+func jsonEqAny(a, b any) bool {
+	ab, _ := json.Marshal(a)
+	bb, _ := json.Marshal(b)
+	return string(ab) == string(bb)
+}
+
+func TestExportPageHappyPath(t *testing.T) {
+	routes := defaultRoutes("", "")
+	routes["/pages/export"] = func([]byte) (int, string) {
+		return 200, "\x50\x4b\x03\x04"
+	}
+	f := newFakeAPI(t, routes)
+	s := newBehaviorServer(t, f, func(c *config.Config) { c.Safety.UntrustedWrap = false })
+
+	target := t.TempDir() + string(filepath.Separator) + "export-test.zip"
+	out := mustResult(t, callTool(s, t, "export_page", map[string]any{
+		"page_id": "p1", "output_path": target,
+	}))
+	if out["path"] != target {
+		t.Errorf("path = %v", out["path"])
+	}
+	if out["bytes"] != float64(4) {
+		t.Errorf("bytes = %v", out["bytes"])
+	}
+	data, err := os.ReadFile(target)
+	if err != nil || len(data) != 4 {
+		t.Errorf("written file: %d bytes, err %v", len(data), err)
+	}
+}
+
+func TestExportPageRefusesRelativePath(t *testing.T) {
+	f := newFakeAPI(t, defaultRoutes("", ""))
+	s := newBehaviorServer(t, f, func(c *config.Config) { c.Safety.UntrustedWrap = false })
+	if _, err := resultJSON(t, callTool(s, t, "export_page", map[string]any{
+		"page_id": "p1", "output_path": "relative.zip",
+	})); err == nil || !strings.Contains(err.Error(), "output_path must be an absolute path") {
+		t.Fatalf("relative path err = %v", err)
+	}
+}

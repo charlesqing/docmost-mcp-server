@@ -146,6 +146,10 @@ func serveMCP(t *testing.T, httpCfg config.HTTPConfig) *httptest.Server {
 	handler := sessionGate(guard(server.NewStreamableHTTPServer(s, opts...), httpCfg), httpCfg)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if !hostAllowed(r, httpCfg) {
+			writeJSONRPCError(w, http.StatusForbidden, -32000, "Forbidden Host header")
+			return
+		}
 		w.Header().Set("content-type", "application/json")
 		fmt.Fprint(w, `{"status":"ok"}`)
 	})
@@ -210,9 +214,34 @@ func TestHTTPBearerRequired(t *testing.T) {
 	if resp.StatusCode != 401 {
 		t.Errorf("no token: status = %d, want 401", resp.StatusCode)
 	}
+	resp = postJSON(t, srv.URL+"/mcp", initBody, map[string]string{"Authorization": "Bearer wrong"})
+	if resp.StatusCode != 401 {
+		t.Errorf("wrong token: status = %d, want 401", resp.StatusCode)
+	}
 	resp = postJSON(t, srv.URL+"/mcp", initBody, map[string]string{"Authorization": "Bearer secret"})
 	if resp.StatusCode != 200 {
 		t.Errorf("valid token: status = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestHealthzHonoursHostAllowlist(t *testing.T) {
+	srv := serveMCP(t, guardCfg("", "localhost", "127.0.0.1"))
+	// Default httptest host (127.0.0.1:port) is allowed.
+	resp, err := http.Get(srv.URL + "/healthz")
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("allowed host healthz = %d err %v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+	// A forged Host outside the allowlist is refused even on healthz.
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/healthz", nil)
+	req.Host = "evil.example.com"
+	resp2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("evil host healthz: %v", err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != 403 {
+		t.Errorf("evil host healthz = %d, want 403", resp2.StatusCode)
 	}
 }
 

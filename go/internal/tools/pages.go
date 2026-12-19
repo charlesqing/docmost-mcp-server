@@ -74,6 +74,10 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 				body["limit"] = float64(lim)
 			}
 			if off, ok := argInt(args, "offset"); ok {
+				if off < 0 || off > 200 {
+					return nil, apperrors.NewDocmostError(
+						"offset must be between 0 and 200 (Docmost v0.98.1 bounds offset to 200)")
+				}
 				body["offset"] = float64(off)
 			}
 			if verifiedOnly != nil {
@@ -742,6 +746,12 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			}
 			if b, ok := argBool(args, "include_attachments"); ok {
 				body["includeAttachments"] = b
+			}
+			if out := argString(args, "output_path"); out != "" {
+				// Validate before any request, like the TS server.
+				if _, err := safeExportPath(out); err != nil {
+					return nil, err
+				}
 			}
 			return exportZip(ctx, client, "/pages/export", body, argString(args, "output_path"), "page-"+pageIDValue)
 		})

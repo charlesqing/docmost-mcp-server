@@ -166,11 +166,18 @@ func registerSpaceTools(s *server.MCPServer, client *core.Client) {
 			if b, ok := argBool(args, "include_attachments"); ok {
 				includeAttachments = b
 			}
+			outPath := argString(args, "output_path")
+			if outPath != "" {
+				// Validate before any request, like the TS server.
+				if _, err := safeExportPath(outPath); err != nil {
+					return nil, err
+				}
+			}
 			return exportZipWithTimeout(ctx, client, "/spaces/export", map[string]any{
-				"spaceId":           id,
-				"format":            format,
+				"spaceId":            id,
+				"format":             format,
 				"includeAttachments": includeAttachments,
-			}, argString(args, "output_path"), "space-"+id)
+			}, outPath, "space-"+id)
 		})
 
 	addTool(s, client, KindRead,
