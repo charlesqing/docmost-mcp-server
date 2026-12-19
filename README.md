@@ -16,7 +16,14 @@ Safety features borrowed from [docmost-mcp-remote](https://github.com/bbik52/doc
 
 ## Install
 
-Build from source with Go 1.25+ (no runtime dependencies; the binary is self-contained):
+**Prebuilt binaries** are attached to each [GitHub release](https://github.com/charlesqing/docmost-mcp-server/releases) as `docmost-mcp-vX.Y.Z-linux-amd64.tar.gz` / `-arm64.tar.gz` (binary + `.env.example` + an example systemd unit):
+
+```bash
+tar xzf docmost-mcp-v0.2.0-linux-amd64.tar.gz
+cd docmost-mcp-linux-amd64
+```
+
+**Or build from source** with Go 1.25+ (no runtime dependencies; the binary is self-contained):
 
 ```bash
 git clone https://github.com/charlesqing/docmost-mcp-server.git
@@ -24,7 +31,7 @@ cd docmost-mcp-server
 go build -ldflags "-X github.com/charlesqing/docmost-mcp-server/internal/version.PackageVersion=v0.2.0" -o docmost-mcp ./cmd/docmost-mcp
 ```
 
-The result is a single ~13 MB executable. Cross-compile for your server with `GOOS=linux GOARCH=amd64 go build ...` (also `windows`/`darwin`, `arm64`).
+The result is a single executable (9 MB stripped on Linux). Cross-compile for your server with `GOOS=linux GOARCH=amd64 go build ...` (also `windows`/`darwin`, `arm64`).
 
 ## What you get
 

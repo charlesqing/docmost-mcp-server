@@ -128,11 +128,11 @@
 
   <div class="wrap">
     <section class="hero">
-      <span class="badge">Community Edition &middot; MIT &middot; v0.1.2</span>
+      <span class="badge">Community Edition &middot; MIT &middot; v0.2.0 &middot; Go</span>
       <h1>docmost-mcp-server</h1>
       <p class="lede">
-        Model Context Protocol server for self-hosted Docmost Community Edition.
-        Search, read, write and organize your CE wiki from Cursor, Claude, or any MCP client — without an Enterprise license.
+        Model Context Protocol server for self-hosted Docmost Community Edition, written in Go.
+        One static binary — search, read, write and organize your CE wiki from Cursor, Claude, or any MCP client, without an Enterprise license.
       </p>
       <div class="cta">
         <a class="btn primary" href="#install">Get started</a>
@@ -143,7 +143,7 @@
     <section>
       <h2><span class="hash">#</span>Why this fork</h2>
       <p class="sub">
-        A fork of <a href="https://github.com/dilruwanm/docmost-community-mcp">dilruwanm/docmost-community-mcp</a>, adding safety hardening, a Streamable HTTP transport, and v0.98 tools while staying dependency-light.
+        A fork of <a href="https://github.com/dilruwanm/docmost-community-mcp">dilruwanm/docmost-community-mcp</a>. Since v0.2.0 it is a full Go rewrite: single static binary, no Node/npm runtime, with safety hardening, Streamable HTTP and v0.98.1-verified tools.
       </p>
       <div class="grid">
         <div class="card">
@@ -151,8 +151,12 @@
           <p>Pages, spaces, comments, search, attachments, labels, favorites, members and admin — one tool set for the whole wiki.</p>
         </div>
         <div class="card">
+          <h3>Single binary</h3>
+          <p>A ~9 MB static executable for linux/amd64 and linux/arm64. No Node, no npm, no runtime dependencies — copy it and run.</p>
+        </div>
+        <div class="card">
           <h3>Safety by default</h3>
-          <p>Untrusted-content envelopes, write verification, markdown-loss hints, busy-page protection and dry runs. Zero new runtime dependencies.</p>
+          <p>Untrusted-content envelopes, write verification, markdown-loss hints, busy-page protection and dry runs — all switchable via env vars.</p>
         </div>
         <div class="card">
           <h3>Two transports</h3>
@@ -169,9 +173,13 @@
       <h2><span class="hash">#</span>Install</h2>
       <ol class="steps">
         <li>
-          <h3>Build the binary</h3>
-          <p>Single static Go binary — no Node/npm runtime. Go 1.25+ to build.</p>
-          <pre><code>git clone https://github.com/charlesqing/docmost-mcp-server.git
+          <h3>Get the binary</h3>
+          <p>Download a prebuilt package from <a href="https://github.com/charlesqing/docmost-mcp-server/releases">Releases</a> (linux amd64/arm64), or build from source with Go 1.25+.</p>
+          <pre><code># prebuilt (v0.2.0 release assets)
+tar xzf docmost-mcp-v0.2.0-linux-amd64.tar.gz
+
+# or build from source
+git clone https://github.com/charlesqing/docmost-mcp-server.git
 cd docmost-mcp-server
 go build -o docmost-mcp ./cmd/docmost-mcp</code></pre>
         </li>
@@ -279,7 +287,7 @@ DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
         <div class="card"><h3><a href="https://github.com/charlesqing/docmost-mcp-server">GitHub repository</a></h3><p>Source, issues and discussions.</p></div>
         <div class="card"><h3><a href="https://github.com/charlesqing/docmost-mcp-server/blob/main/README.md">Full README</a></h3><p>Complete setup, configuration and design notes.</p></div>
         <div class="card"><h3><a href="https://github.com/charlesqing/docmost-mcp-server/blob/main/CHANGELOG.md">Changelog</a></h3><p>Keep a Changelog format, semantic versioning.</p></div>
-        <div class="card"><h3><a href="https://github.com/charlesqing/docmost-mcp-server/releases">Releases</a></h3><p>Tagged versions and source archives.</p></div>
+        <div class="card"><h3><a href="https://github.com/charlesqing/docmost-mcp-server/releases">Releases</a></h3><p>Prebuilt Linux binaries and tagged source archives.</p></div>
       </div>
     </section>
   </div>
