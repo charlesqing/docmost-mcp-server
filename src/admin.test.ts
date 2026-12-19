@@ -31,7 +31,7 @@ async function connected(respond: (path: string, body: any) => unknown) {
   return { call, calls };
 }
 
-test("six admin tools are registered", async () => {
+test("eight admin tools are registered", async () => {
   const docmost = new DocmostClient({ baseUrl: "http://x", authToken: "t", sessionPath: "u", readOnly: false });
   const server = new McpServer({ name: "x", version: "0" });
   registerAdminTools(server, docmost);
@@ -41,6 +41,7 @@ test("six admin tools are registered", async () => {
   const names = (await c.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(names, [
     "archive_space", "get_my_profile", "get_my_recent_pages",
+    "list_trashed_spaces", "restore_space",
     "set_space_homepage", "unarchive_space", "update_my_profile",
   ]);
   await c.close();
@@ -52,6 +53,26 @@ test("archive/unarchive call the v0.98 endpoints", async () => {
   assert.deepEqual(calls.find((c) => c.path === "/spaces/archive")?.body, { spaceId: UUID });
   await call("unarchive_space", { space_id: UUID });
   assert.deepEqual(calls.find((c) => c.path === "/spaces/unarchive")?.body, { spaceId: UUID });
+});
+
+test("restore_space calls the v0.98.1 endpoint and refuses slugs", async () => {
+  const { call, calls } = await connected(() => ({}));
+  const { data } = await call("restore_space", { space_id: UUID });
+  assert.equal(data.restored, true);
+  assert.deepEqual(calls.find((c) => c.path === "/spaces/restore")?.body, { spaceId: UUID });
+  assert.match((await call("restore_space", { space_id: "a-slug" })).data, /space UUID/);
+});
+
+test("list_trashed_spaces reads /spaces/trash and returns compact items", async () => {
+  const { call, calls } = await connected(() => ({
+    items: [{ id: UUID, name: "Old", slug: "old", deletedAt: "2026-12-01", secret: "hidden" }],
+    meta: { nextCursor: "c2" },
+  }));
+  const { data } = await call("list_trashed_spaces", { limit: 5 });
+  assert.deepEqual(calls.find((c) => c.path === "/spaces/trash")?.body, { limit: 5, cursor: undefined });
+  assert.equal(data.items.length, 1);
+  assert.equal("secret" in data.items[0], false);
+  assert.equal(data.meta.nextCursor, "c2");
 });
 
 test("set_space_homepage resolves the page then sets homePageId", async () => {

@@ -117,13 +117,14 @@ function registerPageTools(server: McpServer, client: DocmostClient): void {
   server.registerTool(
     "search_pages",
     {
-      description: "Full-text search for pages the authenticated user can access. Optionally scope to a space.",
+      description: "Full-text search for pages the authenticated user can access. Optionally scope to a space. Note: Docmost v0.98.1 bounds offset to 200.",
       annotations: hints("read"),
       inputSchema: {
         query: z.string().min(1).describe("Search text"),
         space_id: spaceId.optional(),
         limit,
-        offset: z.number().int().min(0).optional().describe("Result offset"),
+        offset: z.number().int().min(0).max(200).optional().describe("Result offset (max 200 on Docmost v0.98.1+)"),
+        verified_only: z.boolean().optional().describe("Only verified pages (Docmost v0.98.1+)"),
         verbose,
       },
     },
@@ -131,14 +132,28 @@ function registerPageTools(server: McpServer, client: DocmostClient): void {
       const spaceIdValue = args.space_id
         ? await client.resolveSpaceId(String(args.space_id))
         : undefined;
-      const result = asItems(
-        await client.request("/search", {
-          query: args.query,
-          spaceId: spaceIdValue,
-          limit: args.limit,
-          offset: args.offset,
-        }),
-      );
+      let result;
+      try {
+        result = asItems(
+          await client.request("/search", {
+            query: args.query,
+            spaceId: spaceIdValue,
+            limit: args.limit,
+            offset: args.offset,
+            ...(args.verified_only !== undefined ? { verifiedOnly: args.verified_only } : {}),
+          }),
+        );
+      } catch (error) {
+        const status = error instanceof DocmostError ? error.status : undefined;
+        const message = error instanceof Error ? error.message : String(error);
+        if (args.verified_only === true && (status === 403 || /requires a valid license/i.test(message))) {
+          throw new DocmostError(
+            "verified_only requires a Docmost Enterprise license. Community Edition rejects verifiedOnly with HTTP 403. Omit it or set verified_only: false.",
+            403,
+          );
+        }
+        throw error;
+      }
       return {
         items: result.items.map((item) => {
           const page = item as Json;
@@ -861,7 +876,7 @@ function registerSpaceTools(server: McpServer, client: DocmostClient): void {
   server.registerTool(
     "delete_space",
     {
-      description: "Delete a space and its pages. This cannot be undone.",
+      description: "Delete a space and its pages. On Docmost v0.98.1+ this moves it to trash (restorable by workspace admins with restore_space); on older versions it is permanent.",
       annotations: hints("destructive"),
       inputSchema: {
         space_id: spaceId,

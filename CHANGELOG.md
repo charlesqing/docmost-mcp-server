@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-19
+
+### Verified compatibility
+
+- Upgraded the live test instance to **Docmost v0.98.1 CE** and re-ran the 22-check Streamable HTTP probe: **22/22 pass**, including 56 pre-existing tools, `edit_page` write-back, dry-run and session lifecycle. The two new tools below were probed separately against the same instance.
+
+### Added
+
+- **`restore_space`** and **`list_trashed_spaces`** (admin toolset) for the v0.98.1 space-trash endpoints (`POST /spaces/restore`, `POST /spaces/trash`). Trashed spaces must be addressed by UUID; the list tool returns id/name/slug/deletedAt/permissions with pagination. Workspace admin rights are required by the server.
+- **`search_pages` gains `verified_only`** (v0.98.1+). The filter is Enterprise-only, so Community Edition now returns a clear license error instead of a raw HTTP 403. `offset` is capped at 200 to match the server's new bound.
+
+### Changed
+
+- **`markdown_loses` now flags Docmost v0.98.1 block types**: `linkCard`, `linkMention`, `recentlyUpdated` and `pagesByLabel` — their content is dropped by the Markdown view, so agents are told to switch to `format: "json"`.
+- **`delete_space` description** now states that v0.98.1+ moves the space to trash (restorable) rather than deleting permanently.
+- README, docs site and SPEC now list v0.98.1 as the latest verified target and 58 tools.
+
 ## [0.1.1] - 2026-12-04
 
 ### Security
@@ -109,6 +126,7 @@ The tool list is essentially unchanged in size: the MCP SDK adds about 2.1 KB of
 
 - Initial public release: MCP server for self-hosted Docmost Community Edition with page, space, comment, search, attachment, label and space-member tools.
 
+[0.1.2]: https://github.com/charlesqing/docmost-mcp-server/releases/tag/v0.1.2
 [0.1.1]: https://github.com/charlesqing/docmost-mcp-server/releases/tag/v0.1.1
 [0.1.0]: https://github.com/charlesqing/docmost-mcp-server/releases/tag/v0.1.0
 [1.1.0]: https://github.com/dilruwanm/docmost-community-mcp/compare/v1.0.1...v1.1.0

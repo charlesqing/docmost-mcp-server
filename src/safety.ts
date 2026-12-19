@@ -59,6 +59,11 @@ const LOSSY_TYPES: Record<string, string> = {
   details: "collapsible sections",
   drawio: "diagrams",
   embed: "embeds",
+  // Docmost v0.98.1 added these node types; Markdown drops their content.
+  linkCard: "link previews",
+  linkMention: "link mentions",
+  recentlyUpdated: "recently updated page lists",
+  pagesByLabel: "pages-by-label lists",
 };
 
 /** Detect node types in a ProseMirror doc that our Markdown renderer cannot express. */

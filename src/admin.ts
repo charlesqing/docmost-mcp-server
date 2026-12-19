@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { DocmostClient } from "./client.js";
+import { DocmostError } from "./errors.js";
 import { asItems, errorResult, pick, textResult, type Json } from "./util.js";
 
 type ToolKind = "read" | "write" | "destructive";
@@ -8,8 +9,9 @@ const hints = (kind: ToolKind) =>
   kind === "read" ? { readOnlyHint: true } : { destructiveHint: kind === "destructive" };
 
 /**
- * v0.98 CE tools that operate on workspace/space settings and the current user's
- * profile. Endpoint contracts verified against a live docmost:0.98.0 instance.
+ * v0.98+ CE tools that operate on workspace/space settings and the current user's
+ * profile. Endpoint contracts verified against live docmost:0.98.0 and v0.98.1
+ * instances (space trash endpoints are v0.98.1+).
  */
 export function registerAdminTools(server: McpServer, client: DocmostClient): void {
   const wrap = (kind: ToolKind, fn: (args: Record<string, unknown>) => Promise<unknown>) =>
@@ -47,6 +49,47 @@ export function registerAdminTools(server: McpServer, client: DocmostClient): vo
       const id = await client.resolveSpaceId(String(args.space_id));
       await client.request("/spaces/unarchive", { spaceId: id });
       return { spaceId: id, archived: false };
+    }),
+  );
+
+  server.registerTool(
+    "restore_space",
+    {
+      description: "Restore a space from trash (Docmost v0.98.1+). Requires workspace admin. Trashed spaces cannot be resolved by slug, so pass the space UUID.",
+      annotations: hints("write"),
+      inputSchema: { space_id: z.string().min(1).describe("Space UUID") },
+    },
+    wrap("write", async (args) => {
+      const id = String(args.space_id);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+        throw new DocmostError("Trashed spaces cannot be resolved by slug; pass the space UUID");
+      }
+      await client.request("/spaces/restore", { spaceId: id });
+      return { spaceId: id, restored: true };
+    }),
+  );
+
+  server.registerTool(
+    "list_trashed_spaces",
+    {
+      description: "List spaces in trash (Docmost v0.98.1+). Requires workspace admin.",
+      annotations: hints("read"),
+      inputSchema: {
+        limit: z.number().int().min(1).max(100).optional(),
+        cursor: z.string().optional().describe("meta.nextCursor"),
+      },
+    },
+    wrap("read", async (args) => {
+      const result = asItems(
+        await client.request("/spaces/trash", {
+          limit: args.limit ?? 50,
+          cursor: args.cursor,
+        }),
+      );
+      return {
+        items: result.items.map((item) => pick(item, ["id", "name", "slug", "deletedAt", "permissions"])),
+        meta: result.meta,
+      };
     }),
   );
 

@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { DocmostClient } from "./client.js";
+import { DocmostError } from "./errors.js";
 import { loadConfig } from "./config.js";
 import { registerTools } from "./tools.js";
 import { readFileSync } from "node:fs";
@@ -121,6 +122,28 @@ test("search_pages names each item's space only when unscoped, and verbose keeps
   assert.ok(scoped.data.items.every((i: Json) => !("space" in i) && !("spaceId" in i)));
   const full = await call("search_pages", { query: "spike", verbose: true });
   assert.ok(full.data.items.every((i: Json) => "space" in i)); // v0.96 search items carry space, not spaceId
+});
+
+test("search_pages forwards verified_only and caps offset at 200", async () => {
+  const bodies: Json[] = [];
+  const { call } = await connect((path, body) => {
+    bodies.push(body);
+    return { items: [] };
+  });
+  await call("search_pages", { query: "spike", verified_only: true, offset: 200 });
+  assert.deepEqual(bodies[0], { query: "spike", spaceId: undefined, limit: undefined, offset: 200, verifiedOnly: true });
+  assert.match(
+    (await call("search_pages", { query: "spike", offset: 201 })).data,
+    /offset/,
+  );
+});
+
+test("search_pages explains the Enterprise license requirement for verified_only", async () => {
+  const { call } = await connect(() => {
+    throw new DocmostError("This feature requires a valid license", 403);
+  });
+  const { data } = await call("search_pages", { query: "spike", verified_only: true });
+  assert.match(data, /verified_only requires a Docmost Enterprise license/);
 });
 
 test("pass-through tools are slim by default and verbose returns the server payload", async () => {

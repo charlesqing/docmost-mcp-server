@@ -2,7 +2,7 @@
 
 # Spec: Partial page updates, AI token-cost savings, release 1.1.0
 
-Status: SHIPPED in 1.1.0. All modules below were implemented, unit-tested and live-smoke-tested against Docmost v0.96.0; v0.98.0 CE compatibility was verified later (see CHANGELOG Unreleased).
+Status: SHIPPED in 1.1.0. All modules below were implemented, unit-tested and live-smoke-tested against Docmost v0.96.0; v0.98.1 CE compatibility was verified later (see CHANGELOG).
 
 ## Decisions (confirmed)
 

@@ -8,7 +8,7 @@ Model Context Protocol server for self-hosted [Docmost](https://docmost.com) **C
 
 Official Docmost MCP and API keys are Enterprise-only. This server talks to the same internal HTTP API the Docmost web app uses, so you can search, read, write, and organize a CE wiki from Cursor, Claude, or any MCP client.
 
-Requires **Docmost v0.80.1+** for body writes (v0.80.1 fixed CVE-2026-48073, where a REST write could report success without persisting). Latest verified target is **v0.98.0 CE** (Docker `docmost:0.98.0`). Verified on 2026-12-04: 96 unit tests, 56 tools, 6 prompts, 2 resources, plus a 22-check live Streamable HTTP probe against v0.98.0. `format: "json"` writes round-trip ProseMirror attributes and block ids unchanged. See [Known limits](#known-limits) for what that probe does not cover.
+Requires **Docmost v0.80.1+** for body writes (v0.80.1 fixed CVE-2026-48073, where a REST write could report success without persisting). Latest verified target is **v0.98.1 CE** (Docker `docmost:0.98.1`). Verified on 2026-12-19: 101 unit tests, 58 tools, 6 prompts, 2 resources, plus a 22-check live Streamable HTTP probe against v0.98.1; the two new space-trash tools were probed separately on the same instance. `format: "json"` writes round-trip ProseMirror attributes and block ids unchanged. See [Known limits](#known-limits) for what that probe does not cover.
 
 Safety features borrowed from [docmost-mcp-remote](https://github.com/bbik52/docmost-mcp-remote), kept lightweight (zero new dependencies): wiki text is wrapped in an untrusted-content envelope, body writes are verified by re-reading, Markdown loss is reported, full replaces are refused if someone else just saved, and `dry_run` previews changes. Each is switchable via environment variables.
 
@@ -35,7 +35,7 @@ Official Enterprise MCP tool names, plus Community extras those docs omit.
 
 **Pages (21):** `search_pages`, `get_page`, `create_page`, `update_page`, `edit_page`, `list_pages`, `list_child_pages`, `get_page_tree`, `duplicate_page`, `copy_page_to_space`, `move_page`, `move_page_to_space`, `delete_page`, `restore_page`, `list_trash`, `get_page_history`, `get_history_version`, `get_breadcrumbs`, `get_backlinks`, `get_backlinks_count`, `export_page`
 
-**Spaces (10):** `list_spaces`, `get_space`, `create_space`, `update_space`, `delete_space`, `export_space`, `archive_space`, `unarchive_space`, `set_space_homepage`, `check_space_health`
+**Spaces (12):** `list_spaces`, `get_space`, `create_space`, `update_space`, `delete_space`, `export_space`, `archive_space`, `unarchive_space`, `set_space_homepage`, `check_space_health`, `restore_space`, `list_trashed_spaces`
 
 **Comments (5):** `get_comments`, `create_comment`, `update_comment`, `resolve_comment`, `delete_comment`
 
@@ -241,7 +241,8 @@ claude mcp add docmost --env DOCMOST_URL=https://docs.example.com --env DOCMOST_
 - Page slugIds (the id in page URLs) are accepted anywhere a page id is required, and are resolved to UUIDs before the request.
 - `move_page` computes the required fractional `position` key (`first`, `last`, or after a sibling).
 - `create_page` / `update_page` fail clearly on servers older than **v0.80.1** (CVE-2026-48073) instead of silently dropping the body. `get_current_user` reports `docmostVersion` from Docmost's `currentVersion` field.
-- `delete_space` requires `confirm: true`. Mutating tools honor `DOCMOST_READ_ONLY`.
+- `delete_space` requires `confirm: true`. Mutating tools honor `DOCMOST_READ_ONLY`. On v0.98.1+ it moves the space to trash; workspace admins can undo with `restore_space` or inspect with `list_trashed_spaces`. Older servers delete permanently.
+- `search_pages` has `verified_only` (v0.98.1+). That filter is Enterprise-only: on Community Edition the tool returns a clear license error instead of a raw HTTP 403. `offset` is capped at 200 to match the v0.98.1 server bound.
 - `list_pages` defaults to recently updated pages. Pass `view=tree` for sidebar-root pages. `get_page_tree` reads the full nested hierarchy in one call.
 - `edit_page` needs Docmost to accept `format: "json"` on `/api/pages/update`; verified on v0.98.0. It writes the whole page body back in one request; a concurrent editor is protected by busy-page detection (60s) and optional `expected_updated_at`.
 - `search_attachments` is Enterprise-only; Community hosts get a clear 403 message.
@@ -252,14 +253,15 @@ claude mcp add docmost --env DOCMOST_URL=https://docs.example.com --env DOCMOST_
 
 ## Known limits
 
-From the 2026-11-29 review. These do not change the verified happy path, but they bound what you should assume:
+From the code reviews (2026-11-29, 2026-12-04). These do not change the verified happy path, but they bound what you should assume:
 
 - **Version gate**: if `/api/version` cannot be read, writes are still allowed (fail-open). Keep the MCP host able to reach that endpoint on Docmost ≥ v0.80.1.
 - **Busy page**: the 60s check is skipped when `/users/me` fails. Pass `expected_updated_at` when concurrent edits matter.
 - **Markdown comments**: the inline converter handles one level of bold/italic/code/link, not nested emphasis or parentheses inside URLs; tables, callouts and images are not supported in comments. Page section edits use a stricter unsupported-construct list.
 - **`get_page_tree`**: at most 100 siblings per level and no cursor; `truncated=true` means a bound was hit. `max_depth`/`max_nodes` are the only bounds.
-- **`check_space_health`**: paginates up to `max_pages` (default 200); `min_chars > 0` fetches each scanned page body (one request per page).
+- **`check_space_health`**: paginates up to `max_pages` (default 200); `min_chars > 0` fetches each scanned page body through an 8-request concurrency pool.
 - **Exports** are annotated `readOnlyHint: true` but write local files; `DOCMOST_READ_ONLY` does not stop them. Prefer an explicit `output_path`.
+- **v0.98.1 features:** `verified_only` search is Enterprise-only (clear error on CE); upstream block-aware edits run through the collaboration WebSocket, so this server's `edit_page` still writes the whole JSON body over REST. Space trash tools require v0.98.1+ and workspace admin rights.
 - **Error text** that quotes a page title or paragraph is not wrapped in the untrusted envelope.
 - **systemd unit** is a working example, not a hardened template; see Linux deployment files.
 - Concurrent 401 responses can trigger more than one Docmost login within a session; harmless but noisier when auth fails.

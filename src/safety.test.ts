@@ -51,6 +51,21 @@ test("captures column widths and date nodes", () => {
   assert.deepEqual(detectMarkdownLosses(doc), ["column widths", "smart dates", "tables"]);
 });
 
+test("detectMarkdownLosses flags Docmost v0.98.1 block types", () => {
+  const doc = {
+    type: "doc",
+    content: [
+      { type: "linkCard", attrs: { url: "https://example.com" } },
+      { type: "linkMention", attrs: { url: "https://example.com" } },
+      { type: "recentlyUpdated", attrs: { limit: 15 } },
+      { type: "pagesByLabel", attrs: { labels: ["private"] } },
+    ],
+  };
+  assert.deepEqual(detectMarkdownLosses(doc), [
+    "link mentions", "link previews", "pages-by-label lists", "recently updated page lists",
+  ]);
+});
+
 test("isPageBusy only flags recent edits by someone else", () => {
   const now = 1_000_000;
   const page = { updatedAt: new Date(now - 10_000).toISOString(), lastUpdatedById: "other" };
