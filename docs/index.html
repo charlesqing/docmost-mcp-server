@@ -342,36 +342,47 @@ DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=$(openssl rand -hex 32) \
     <p style="color:var(--muted);font-size:13px;margin-top:10px">Sessions are stateful: each client session gets an <code>mcp-session-id</code> header, a 30-minute idle TTL, and a <code>503</code> when the session cap (default 50) is full. <code>GET /healthz</code> is unauthenticated for liveness probes.</p>
 
     <h3 style="margin:28px 0 12px;font-size:17px">3 · Linux service (systemd)</h3>
-    <p style="color:var(--muted);font-size:14px;margin-bottom:12px">A working unit ships in the release tarball (<code>deploy/docmost-mcp.service</code>):</p>
+    <p style="color:var(--muted);font-size:14px;margin-bottom:12px">A sandbox-hardened unit ships in the release tarball (<code>deploy/docmost-mcp-server.service</code>):</p>
     <div class="code-wrap">
-      <span class="code-label">/etc/systemd/system/docmost-mcp.service</span>
+      <span class="code-label">/etc/systemd/system/docmost-mcp-server.service</span>
 <pre>[Unit]
-Description=Docmost MCP Server - Streamable HTTP
-After=network-online.target docker.service
+Description=Docmost MCP Server (Go) - Streamable HTTP
+After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+<span class="c"># useradd --system --home /opt/docmost-mcp --shell /usr/sbin/nologin docmost-mcp</span>
+User=docmost-mcp
+Group=docmost-mcp
 WorkingDirectory=/opt/docmost-mcp
-<span class="c"># Credentials + DOCMOST_HTTP_TOKEN live in .env (chmod 600)</span>
+<span class="c"># Credentials + DOCMOST_HTTP_TOKEN live in .env (chmod 600, owner docmost-mcp)</span>
 EnvironmentFile=/opt/docmost-mcp/.env
+<span class="c"># ProtectHome locks $HOME — keep the session cache in StateDirectory instead</span>
+Environment=DOCMOST_SESSION_PATH=/var/lib/docmost-mcp/session.json
+StateDirectory=docmost-mcp
+UMask=0077
 ExecStart=/opt/docmost-mcp/docmost-mcp-server
 Restart=on-failure
 RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target</pre>
     </div>
     <div class="code-wrap" style="margin-top:12px">
       <span class="code-label">bash</span>
-<pre>sudo systemctl daemon-reload && sudo systemctl enable --now docmost-mcp
+<pre>sudo systemctl daemon-reload && sudo systemctl enable --now docmost-mcp-server
 curl -s http://127.0.0.1:3001/healthz   <span class="c"># {"status":"ok","sessions":0}</span></pre>
     </div>
+    <p style="color:var(--muted);font-size:13px;margin-top:10px">The sandbox also applies to <code>export_page</code>/<code>export_space</code> output — point <code>output_path</code> at <code>/var/lib/docmost-mcp/</code> or relax the sandbox if you export elsewhere.</p>
 
     <h3 style="margin:28px 0 12px;font-size:17px">4 · Production hardening</h3>
     <ul style="color:var(--muted);font-size:14px;line-height:1.9;margin:0 0 14px 20px">
       <li>Set <code>DOCMOST_HTTP_TOKEN</code> <strong>before</strong> binding beyond loopback; the Host allowlist (<code>DOCMOST_HTTP_ALLOWED_HOSTS</code>) is a DNS-rebinding helper, not authentication.</li>
-      <li>Run as a dedicated service user with <code>User=</code>/<code>Group=</code>, <code>NoNewPrivileges=true</code>, <code>ProtectSystem=strict</code>, <code>ProtectHome=true</code>, <code>PrivateTmp=true</code>.</li>
+      <li>The example unit already runs as a dedicated user with <code>NoNewPrivileges</code>, <code>ProtectSystem=strict</code>, <code>ProtectHome</code>, <code>PrivateTmp</code> and <code>UMask=0077</code> — keep them if you customize.</li>
       <li>Use a dedicated Docmost account; put TLS in front of the endpoint for remote deployments.</li>
       <li><code>DOCMOST_READ_ONLY=true</code> refuses mutating tools (they stay listed); boolean typos fail at startup instead of silently disabling a safety feature.</li>
     </ul>

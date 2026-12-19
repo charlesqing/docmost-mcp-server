@@ -1,0 +1,35 @@
+# systemd example unit — copy to /etc/systemd/system/ and adjust paths.
+# Matches the deployment notes in README.md (§ Linux deployment files).
+# Runs as a dedicated user with sandbox hardening; see the notes below.
+[Unit]
+Description=Docmost MCP Server (Go) - Streamable HTTP
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Create once: useradd --system --home /opt/docmost-mcp --shell /usr/sbin/nologin docmost-mcp
+User=docmost-mcp
+Group=docmost-mcp
+# WorkingDirectory lets the binary auto-discover .env; EnvironmentFile keeps
+# the explicit guarantee regardless of cwd. .env: chmod 600, owner docmost-mcp.
+WorkingDirectory=/opt/docmost-mcp
+EnvironmentFile=/opt/docmost-mcp/.env
+# ProtectHome=true makes /home and /root inaccessible, so keep the session
+# cache out of $HOME: StateDirectory creates /var/lib/docmost-mcp owned by
+# the service user and this env var points the binary at it.
+Environment=DOCMOST_SESSION_PATH=/var/lib/docmost-mcp/session.json
+StateDirectory=docmost-mcp
+UMask=0077
+ExecStart=/opt/docmost-mcp/docmost-mcp-server
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# Note: ProtectSystem=strict + PrivateTmp also sandbox export_page/export_space
+# output. Point output_path at /var/lib/docmost-mcp/ (writable via
+# StateDirectory) or relax the sandbox if you export elsewhere.
+
+[Install]
+WantedBy=multi-user.target

@@ -37,7 +37,7 @@ jobs:
             CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags "$LDFLAGS" \
               -o "stage/${DIR}/docmost-mcp-server$EXT" ./cmd/docmost-mcp-server
             cp .env.example "stage/${DIR}/"
-            cp deploy/docmost-mcp.service "stage/${DIR}/"
+            cp deploy/docmost-mcp-server.service "stage/${DIR}/"
             if [ "$PACKER" = "tar" ]; then
               tar -czf "dist/${DIR}.tar.gz" -C stage "$DIR"
             else

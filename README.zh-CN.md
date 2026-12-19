@@ -209,9 +209,9 @@ MCP_BASE_URL=http://mcp.example.com:3001 node scripts/http-e2e.mjs
 
 ### Linux 部署文件
 
-`deploy/docmost-mcp.service` 是 systemd 示例 unit：加载 `/opt/docmost-mcp/.env`，运行位于 `/opt/docmost-mcp/docmost-mcp-server` 的 Go 二进制，失败自动重启。把交叉编译的二进制拷贝过去，然后 `systemctl daemon-reload && systemctl enable --now docmost-mcp`。
+`deploy/docmost-mcp-server.service` 是 systemd 示例 unit：加载 `/opt/docmost-mcp/.env`，运行位于 `/opt/docmost-mcp/docmost-mcp-server` 的 Go 二进制，失败自动重启。把交叉编译的二进制拷贝过去，然后 `systemctl daemon-reload && systemctl enable --now docmost-mcp-server`。
 
-该 unit 目前没有 `User=`/`Group=`，systemd 会以 **root** 运行。生产环境请创建专用服务用户，设置 `User=`/`Group=`、`UMask=0077`、`NoNewPrivileges=true`、`ProtectSystem=strict`、`ProtectHome=true`、`PrivateTmp=true`、内存上限，并让 `.env`（0600）归该用户所有。`.env.example` 与线上配置一致、凭据替换为占位符；切勿提交真实 token——一旦发生立即轮换。
+该 unit **自带沙箱加固**（不再是默认 root）：专用 `docmost-mcp` 用户、`NoNewPrivileges=true`、`ProtectSystem=strict`、`ProtectHome=true`、`PrivateTmp=true`、`UMask=0077`，以及 `StateDirectory=docmost-mcp`（`/var/lib/docmost-mcp`，归服务用户所有），通过 `DOCMOST_SESSION_PATH` 存放会话缓存。先创建用户：`useradd --system --home /opt/docmost-mcp --shell /usr/sbin/nologin docmost-mcp`，并让 `.env`（0600）归其所有。两个沙箱影响需要知道：`ProtectHome` 是会话缓存放 `/var/lib` 而非 `$HOME` 的原因；`ProtectSystem=strict` + `PrivateTmp` 也会沙箱化 `export_page`/`export_space` 的输出——把 `output_path` 指到 `/var/lib/docmost-mcp/`，或按需放宽沙箱。`.env.example` 与线上配置一致、凭据替换为占位符；切勿提交真实 token——一旦发生立即轮换。
 
 ## Cursor
 

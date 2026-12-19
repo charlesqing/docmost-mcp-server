@@ -209,9 +209,9 @@ MCP_BASE_URL=http://mcp.example.com:3001 node scripts/http-e2e.mjs
 
 ### Linux deployment files
 
-`deploy/docmost-mcp.service` is an example systemd unit: it loads `/opt/docmost-mcp/.env`, runs the Go binary at `/opt/docmost-mcp/docmost-mcp-server`, and restarts on failure. Copy a cross-compiled binary there, then `systemctl daemon-reload && systemctl enable --now docmost-mcp`.
+`deploy/docmost-mcp-server.service` is an example systemd unit: it loads `/opt/docmost-mcp/.env`, runs the Go binary at `/opt/docmost-mcp/docmost-mcp-server`, and restarts on failure. Copy a cross-compiled binary there, then `systemctl daemon-reload && systemctl enable --now docmost-mcp-server`.
 
-That unit currently has no `User=`/`Group=`, so systemd runs it as **root**. For production, create a dedicated service user, set `User=`/`Group=`, `UMask=0077`, `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, a memory cap, and make `.env` (0600) owned by that user. `.env.example` mirrors the live configuration with credentials replaced by placeholders; never commit a real token — rotate it if that happens.
+The unit ships **sandbox-hardened** (no more root-by-default): a dedicated `docmost-mcp` user, `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `UMask=0077`, and `StateDirectory=docmost-mcp` (`/var/lib/docmost-mcp`, service-user-owned) holding the session cache via `DOCMOST_SESSION_PATH`. Create the user once with `useradd --system --home /opt/docmost-mcp --shell /usr/sbin/nologin docmost-mcp` and make `.env` 0600 owned by it. Two sandbox consequences to know: `ProtectHome` is why the session cache lives under `/var/lib` instead of `$HOME`, and `ProtectSystem=strict` + `PrivateTmp` also sandbox `export_page`/`export_space` output — point `output_path` at `/var/lib/docmost-mcp/` or relax the sandbox if you export elsewhere. `.env.example` mirrors the live configuration with credentials replaced by placeholders; never commit a real token — rotate it if that happens.
 
 ## Cursor
 

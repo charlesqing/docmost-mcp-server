@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `deploy/docmost-mcp.service` renamed to **`deploy/docmost-mcp-server.service`** and rewritten with full sandbox hardening (matching the openobserve-mcp-server unit): dedicated `docmost-mcp` user, `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `UMask=0077`, `StateDirectory=docmost-mcp` holding the session cache via `DOCMOST_SESSION_PATH=/var/lib/docmost-mcp/session.json` (ProtectHome makes `$HOME` unwritable). The unit no longer runs as root. Note: the sandbox also confines `export_page`/`export_space` output — point `output_path` at `/var/lib/docmost-mcp/` or relax the directives.
+
 ### Fixed
 
 - `.env.example` no longer ships an **active** `DOCMOST_TRANSPORT=http` block: copying it to `.env` silently switched the binary from stdio to an HTTP listener on port 3001 with a public placeholder token. The HTTP block is now commented out — stdio is the default experience, HTTP stays a deliberate opt-in. (Releases up to v0.2.2 ship the old example; comment out or remove the `DOCMOST_TRANSPORT` block after `cp .env.example .env`.)
