@@ -1,5 +1,7 @@
 # docmost-mcp-server
 
+English | [简体中文](README.zh-CN.md)
+
 [![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-2ea44f)](https://charlesqing.github.io/docmost-mcp-server/)
 
 Model Context Protocol server for self-hosted [Docmost](https://docmost.com) **Community / Open Source Edition**.
