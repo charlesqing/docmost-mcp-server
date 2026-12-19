@@ -34,8 +34,8 @@ func Unwrap(payload any) any {
 
 // AsItems normalises list payloads into {items, meta?}.
 type Items struct {
-	Items []any
-	Meta  Json
+	Items []any `json:"items"`
+	Meta  Json  `json:"meta,omitempty"`
 }
 
 func AsItems(payload any) Items {

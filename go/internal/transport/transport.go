@@ -3,13 +3,17 @@
 package transport
 
 import (
+	"bytes"
 	"crypto/subtle"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mark3labs/mcp-go/server"
@@ -71,7 +75,7 @@ func RunHTTP(cfg config.Config, client *core.Client) error {
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprint(w, `{"status":"ok"}`)
 	})
-	mux.Handle(httpCfg.Path, guard(mcpHandler, httpCfg))
+	mux.Handle(httpCfg.Path, sessionGate(guard(mcpHandler, httpCfg), httpCfg))
 
 	addr := net.JoinHostPort(httpCfg.Host, fmt.Sprintf("%d", httpCfg.Port))
 	log.Printf("[docmost-mcp] Streamable HTTP listening on http://%s:%d%s", httpCfg.Host, httpCfg.Port, httpCfg.Path)
@@ -83,6 +87,87 @@ func RunHTTP(cfg config.Config, client *core.Client) error {
 }
 
 var bearerRe = regexp.MustCompile(`(?i)^Bearer\s+(\S+)$`)
+
+// sessionGate caps the number of concurrently active MCP sessions, mirroring
+// the TS server's DOCMOST_HTTP_MAX_SESSIONS behaviour (503 once full).
+type sessionGateState struct {
+	mu     sync.Mutex
+	active map[string]bool
+	max    int
+}
+
+// maxMCPBodyBytes mirrors the 4 MiB cap handed to the streamable transport.
+const maxMCPBodyBytes = 4 * 1024 * 1024
+
+func sessionGate(next http.Handler, httpCfg config.HTTPConfig) http.Handler {
+	g := &sessionGateState{active: map[string]bool{}, max: httpCfg.MaxSessions}
+	if g.max <= 0 {
+		return next // cap disabled
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sid := r.Header.Get("Mcp-Session-Id")
+		if sid != "" && strings.EqualFold(r.Method, http.MethodDelete) {
+			g.mu.Lock()
+			delete(g.active, sid)
+			g.mu.Unlock()
+			next.ServeHTTP(w, r)
+			return
+		}
+		if sid == "" && r.Method == http.MethodPost {
+			// Peek the body: only true initialize requests consume a session
+			// slot; oversized or malformed bodies pass through so the streamable
+			// transport answers with 413/400 itself.
+			isInit := false
+			if raw, err := io.ReadAll(io.LimitReader(r.Body, maxMCPBodyBytes+1)); err == nil {
+				r.Body.Close()
+				r.Body = io.NopCloser(bytes.NewReader(raw))
+				var probe struct {
+					Method string `json:"method"`
+				}
+				if json.Unmarshal(raw, &probe) == nil {
+					isInit = probe.Method == "initialize"
+				}
+			}
+			if isInit {
+				g.mu.Lock()
+				full := len(g.active) >= g.max
+				g.mu.Unlock()
+				if full {
+					w.Header().Set("content-type", "application/json")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					fmt.Fprint(w, `{"jsonrpc":"2.0","error":{"code":-32000,"message":"Too many active sessions; delete a session or wait for the idle TTL"},"id":null}`)
+					return
+				}
+				rec := &capRecorder{ResponseWriter: w}
+				next.ServeHTTP(rec, r)
+				if newID := rec.Header().Get("Mcp-Session-Id"); newID != "" && rec.code/100 == 2 {
+					g.mu.Lock()
+					g.active[newID] = true
+					g.mu.Unlock()
+				}
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// capRecorder captures the status code so a failed initialize never counts.
+type capRecorder struct {
+	http.ResponseWriter
+	code int
+}
+
+func (r *capRecorder) WriteHeader(code int) {
+	r.code = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *capRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
 
 // guard adds constant-time Bearer auth and a Host allowlist in front of MCP.
 func guard(next http.Handler, httpCfg config.HTTPConfig) http.Handler {

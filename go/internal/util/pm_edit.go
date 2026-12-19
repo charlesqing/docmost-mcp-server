@@ -317,7 +317,11 @@ type PageEdit struct {
 // naming the edit, so the caller writes nothing.
 func ApplyEdits(doc Json, edits []PageEdit) (result Json, applied []any, err error) {
 	current := doc
+	failed := false
 	for i, edit := range edits {
+		if failed {
+			break
+		}
 		need := func(value, name string) (string, error) {
 			if value == "" {
 				return "", errDocmost("%s is required for %s", name, edit.Mode)
@@ -331,7 +335,8 @@ func ApplyEdits(doc Json, edits []PageEdit) (result Json, applied []any, err err
 					if !ok {
 						inner = errors.New("unexpected failure")
 					}
-					panic(errDocmost("Edit #%d (%s) failed, nothing was written: %v", i+1, edit.Mode, inner))
+					err = errDocmost("Edit #%d (%s) failed, nothing was written: %v", i+1, edit.Mode, inner)
+					failed = true
 				}
 			}()
 			switch edit.Mode {
@@ -374,6 +379,9 @@ func ApplyEdits(doc Json, edits []PageEdit) (result Json, applied []any, err err
 				panic(errDocmost("Unknown edit mode: %s", edit.Mode))
 			}
 		}()
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	return current, applied, nil
 }
