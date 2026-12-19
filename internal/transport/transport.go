@@ -83,9 +83,9 @@ func RunHTTP(cfg config.Config, client *core.Client) error {
 	mux.Handle(httpCfg.Path, sessionGate(guard(mcpHandler, httpCfg), httpCfg))
 
 	addr := net.JoinHostPort(httpCfg.Host, fmt.Sprintf("%d", httpCfg.Port))
-	log.Printf("[docmost-mcp] Streamable HTTP listening on http://%s:%d%s", httpCfg.Host, httpCfg.Port, httpCfg.Path)
+	log.Printf("[docmost-mcp-server] Streamable HTTP listening on http://%s:%d%s", httpCfg.Host, httpCfg.Port, httpCfg.Path)
 	if httpCfg.Token == "" && !loopbackHosts[httpCfg.Host] {
-		log.Printf("[docmost-mcp] WARNING: listening on a non-loopback interface without DOCMOST_HTTP_TOKEN; anyone who can reach this port can use your Docmost credentials.")
+		log.Printf("[docmost-mcp-server] WARNING: listening on a non-loopback interface without DOCMOST_HTTP_TOKEN; anyone who can reach this port can use your Docmost credentials.")
 	}
 	srv := &http.Server{Addr: addr, Handler: mux}
 	return srv.ListenAndServe()

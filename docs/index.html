@@ -176,12 +176,12 @@
           <h3>Get the binary</h3>
           <p>Download a prebuilt package from <a href="https://github.com/charlesqing/docmost-mcp-server/releases">Releases</a> (linux amd64/arm64), or build from source with Go 1.25+.</p>
           <pre><code># prebuilt (v0.2.0 release assets)
-tar xzf docmost-mcp-v0.2.0-linux-amd64.tar.gz
+tar xzf docmost-mcp-server-v0.2.0-linux-amd64.tar.gz
 
 # or build from source
 git clone https://github.com/charlesqing/docmost-mcp-server.git
 cd docmost-mcp-server
-go build -o docmost-mcp ./cmd/docmost-mcp</code></pre>
+go build -o docmost-mcp-server ./cmd/docmost-mcp-server</code></pre>
         </li>
         <li>
           <h3>Configure your MCP client</h3>
@@ -189,7 +189,7 @@ go build -o docmost-mcp ./cmd/docmost-mcp</code></pre>
           <pre><code>{
   "mcpServers": {
     "docmost": {
-      "command": "/absolute/path/to/docmost-mcp",
+      "command": "/absolute/path/to/docmost-mcp-server",
       "env": {
         "DOCMOST_URL": "https://docs.example.com",
         "DOCMOST_EMAIL": "you@example.com",
@@ -242,7 +242,7 @@ go build -o docmost-mcp ./cmd/docmost-mcp</code></pre>
       <pre><code>DOCMOST_URL=http://127.0.0.1:3000 \
 DOCMOST_EMAIL=admin@example.com DOCMOST_PASSWORD=secret \
 DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
-./docmost-mcp</code></pre>
+./docmost-mcp-server</code></pre>
       <p class="sub" style="margin-top:20px">
         Stateful sessions get an <code>mcp-session-id</code> header and a 30-minute idle TTL.
         <code>GET /healthz</code> is unauthenticated for liveness probes; <code>DELETE /mcp</code> ends a session.

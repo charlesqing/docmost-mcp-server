@@ -16,11 +16,11 @@ Safety features borrowed from [docmost-mcp-remote](https://github.com/bbik52/doc
 
 ## Install
 
-**Prebuilt binaries** are attached to each [GitHub release](https://github.com/charlesqing/docmost-mcp-server/releases) as `docmost-mcp-vX.Y.Z-linux-amd64.tar.gz` / `-arm64.tar.gz` (binary + `.env.example` + an example systemd unit):
+**Prebuilt binaries** are attached to each [GitHub release](https://github.com/charlesqing/docmost-mcp-server/releases) as `docmost-mcp-server-vX.Y.Z-linux-amd64.tar.gz` / `-arm64.tar.gz` (binary + `.env.example` + an example systemd unit):
 
 ```bash
-tar xzf docmost-mcp-v0.2.0-linux-amd64.tar.gz
-cd docmost-mcp-linux-amd64
+tar xzf docmost-mcp-server-v0.2.0-linux-amd64.tar.gz
+cd docmost-mcp-server-linux-amd64
 ```
 
 **Or build from source** with Go 1.25+ (no runtime dependencies; the binary is self-contained):
@@ -28,7 +28,7 @@ cd docmost-mcp-linux-amd64
 ```bash
 git clone https://github.com/charlesqing/docmost-mcp-server.git
 cd docmost-mcp-server
-go build -ldflags "-X github.com/charlesqing/docmost-mcp-server/internal/version.PackageVersion=v0.2.0" -o docmost-mcp ./cmd/docmost-mcp
+go build -ldflags "-X github.com/charlesqing/docmost-mcp-server/internal/version.PackageVersion=v0.2.0" -o docmost-mcp-server ./cmd/docmost-mcp-server
 ```
 
 The result is a single executable (9 MB stripped on Linux). Cross-compile for your server with `GOOS=linux GOARCH=amd64 go build ...` (also `windows`/`darwin`, `arm64`).
@@ -142,7 +142,7 @@ Set `DOCMOST_TRANSPORT=http` to serve the same tools over [MCP Streamable HTTP](
 DOCMOST_URL=http://127.0.0.1:3000 \
 DOCMOST_EMAIL=admin@example.com DOCMOST_PASSWORD=secret \
 DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
-./docmost-mcp
+./docmost-mcp-server
 ```
 
 ```json
@@ -187,7 +187,7 @@ MCP_BASE_URL=http://mcp.example.com:3001 node scripts/http-e2e.mjs
 
 ### Linux deployment files
 
-`deploy/docmost-mcp.service` is an example systemd unit: it loads `/opt/docmost-mcp/.env`, runs the Go binary at `/opt/docmost-mcp/docmost-mcp`, and restarts on failure. Copy a cross-compiled binary there, then `systemctl daemon-reload && systemctl enable --now docmost-mcp`.
+`deploy/docmost-mcp.service` is an example systemd unit: it loads `/opt/docmost-mcp/.env`, runs the Go binary at `/opt/docmost-mcp/docmost-mcp-server`, and restarts on failure. Copy a cross-compiled binary there, then `systemctl daemon-reload && systemctl enable --now docmost-mcp`.
 
 That unit currently has no `User=`/`Group=`, so systemd runs it as **root**. For production, create a dedicated service user, set `User=`/`Group=`, `UMask=0077`, `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, a memory cap, and make `.env` (0600) owned by that user. `.env.example` mirrors the live configuration with credentials replaced by placeholders; never commit a real token — rotate it if that happens.
 
@@ -199,7 +199,7 @@ Add to `.cursor/mcp.json` or `~/.cursor/mcp.json`:
 {
   "mcpServers": {
     "docmost": {
-      "command": "/absolute/path/to/docmost-mcp",
+      "command": "/absolute/path/to/docmost-mcp-server",
       "env": {
         "DOCMOST_URL": "https://docs.example.com",
         "DOCMOST_EMAIL": "you@example.com",
@@ -217,7 +217,7 @@ For a remote instance already served over Streamable HTTP, use the `type: "http"
 Same `mcpServers` block as above. Claude Code:
 
 ```bash
-claude mcp add docmost --env DOCMOST_URL=https://docs.example.com --env DOCMOST_EMAIL=you@example.com --env DOCMOST_PASSWORD=secret -- /absolute/path/to/docmost-mcp
+claude mcp add docmost --env DOCMOST_URL=https://docs.example.com --env DOCMOST_EMAIL=you@example.com --env DOCMOST_PASSWORD=secret -- /absolute/path/to/docmost-mcp-server
 ```
 
 ## Design notes

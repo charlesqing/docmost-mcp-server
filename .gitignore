@@ -10,7 +10,7 @@ tasks/
 .workbuddy/
 
 # Go build artifacts
-/docmost-mcp
-/docmost-mcp.exe
+/docmost-mcp-server
+/docmost-mcp-server.exe
 dist/
 headers.txt

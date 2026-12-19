@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=/opt/docmost-mcp
 EnvironmentFile=/opt/docmost-mcp/.env
-ExecStart=/opt/docmost-mcp/docmost-mcp
+ExecStart=/opt/docmost-mcp/docmost-mcp-server
 Restart=on-failure
 RestartSec=3
 
