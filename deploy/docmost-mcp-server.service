@@ -1,6 +1,6 @@
 # systemd example unit — copy to /etc/systemd/system/ and adjust paths.
 # Matches the deployment notes in README.md (§ Linux deployment files).
-# Runs as a dedicated user with sandbox hardening; see the notes below.
+# Runs as a dedicated non-root user (light hardening); see the notes below.
 [Unit]
 Description=Docmost MCP Server (Go) - Streamable HTTP
 After=network-online.target
@@ -14,9 +14,8 @@ Group=docmost-mcp
 # the explicit guarantee regardless of cwd. .env: chmod 600, owner docmost-mcp.
 WorkingDirectory=/opt/docmost-mcp
 EnvironmentFile=/opt/docmost-mcp/.env
-# ProtectHome=true makes /home and /root inaccessible, so keep the session
-# cache out of $HOME: StateDirectory creates /var/lib/docmost-mcp owned by
-# the service user and this env var points the binary at it.
+# Keep the session cache in a stable, service-user-owned directory instead of
+# $HOME (the docmost-mcp user's home doubles as the install dir).
 Environment=DOCMOST_SESSION_PATH=/var/lib/docmost-mcp/session.json
 StateDirectory=docmost-mcp
 UMask=0077
@@ -24,12 +23,10 @@ ExecStart=/opt/docmost-mcp/docmost-mcp-server
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-# Note: ProtectSystem=strict + PrivateTmp also sandbox export_page/export_space
-# output. Point output_path at /var/lib/docmost-mcp/ (writable via
-# StateDirectory) or relax the sandbox if you export elsewhere.
+# Deliberately NOT setting ProtectSystem/ProtectHome/PrivateTmp: the namespace
+# sandbox made export_page/export_space/upload_attachment unusable (read-only
+# rootfs + private tmp). The dedicated non-root user is the real boundary; add
+# the namespace directives back only if you do not need local export/upload.
 
 [Install]
 WantedBy=multi-user.target

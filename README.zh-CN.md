@@ -211,7 +211,7 @@ MCP_BASE_URL=http://mcp.example.com:3001 node scripts/http-e2e.mjs
 
 `deploy/docmost-mcp-server.service` 是 systemd 示例 unit：加载 `/opt/docmost-mcp/.env`，运行位于 `/opt/docmost-mcp/docmost-mcp-server` 的 Go 二进制，失败自动重启。把交叉编译的二进制拷贝过去，然后 `systemctl daemon-reload && systemctl enable --now docmost-mcp-server`。
 
-该 unit **自带沙箱加固**（不再是默认 root）：专用 `docmost-mcp` 用户、`NoNewPrivileges=true`、`ProtectSystem=strict`、`ProtectHome=true`、`PrivateTmp=true`、`UMask=0077`，以及 `StateDirectory=docmost-mcp`（`/var/lib/docmost-mcp`，归服务用户所有），通过 `DOCMOST_SESSION_PATH` 存放会话缓存。先创建用户：`useradd --system --home /opt/docmost-mcp --shell /usr/sbin/nologin docmost-mcp`，并让 `.env`（0600）归其所有。两个沙箱影响需要知道：`ProtectHome` 是会话缓存放 `/var/lib` 而非 `$HOME` 的原因；`ProtectSystem=strict` + `PrivateTmp` 也会沙箱化 `export_page`/`export_space` 的输出——把 `output_path` 指到 `/var/lib/docmost-mcp/`，或按需放宽沙箱。`.env.example` 与线上配置一致、凭据替换为占位符；切勿提交真实 token——一旦发生立即轮换。
+该 unit **轻量加固**（不再是默认 root）：专用 `docmost-mcp` 用户、`NoNewPrivileges=true`、`UMask=0077`，以及 `StateDirectory=docmost-mcp`（`/var/lib/docmost-mcp`，归服务用户所有），通过 `DOCMOST_SESSION_PATH` 存放会话缓存。先创建用户：`useradd --system --home /opt/docmost-mcp --shell /usr/sbin/nologin docmost-mcp`，并让 `.env`（0600）归其所有。**有意省略** namespace 指令（`ProtectSystem=strict` / `ProtectHome` / `PrivateTmp`）：它们会导致 `export_page`/`export_space`/`upload_attachment` 在 systemd 下不可用（只读根文件系统、私有 tmp）。专用非 root 用户才是真正的安全边界——仅当你不需要本地导出/上传时再把指令加回去。`.env.example` 与线上配置一致、凭据替换为占位符；切勿提交真实 token——一旦发生立即轮换。
 
 ## Cursor
 
