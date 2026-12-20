@@ -5,8 +5,14 @@
 //
 //	docmost_mcp_tool_calls_total{tool,status}             counter
 //	docmost_mcp_tool_duration_seconds{tool}               summary (sum/count)
+//	docmost_mcp_tool_duration_seconds_avg{tool}           gauge (seconds)
 //	docmost_mcp_http_requests_total{path,status}          counter
 //	docmost_mcp_http_duration_seconds{path}               summary (sum/count)
+//	docmost_mcp_http_duration_seconds_avg{path}           gauge (seconds)
+//
+// The *_avg gauges are derived from sum/count at render time (no extra state)
+// and mirror the naming of openobserve-mcp-server so a Zabbix item can read a
+// single sample instead of doing the division itself.
 package metrics
 
 import (
@@ -166,16 +172,24 @@ func (s *Store) Render() string {
 		fmt.Fprintf(&b, "%s%s %.0f\n", base, labels, s.counters[k])
 	}
 
-	// Duration summaries.
+	// Duration summaries, plus the derived *_avg gauge. The gauge is the
+	// ratio of sum/count at scrape time: no extra mutable state, and it can
+	// never drift from the summary it is derived from. Naming and HELP text
+	// match openobserve-mcp-server's metrics exposition.
 	for _, k := range cKeys {
 		if !strings.HasSuffix(k, "_count") || !strings.Contains(k, "_duration_seconds") {
 			continue
 		}
 		stem := strings.TrimSuffix(k, "_count") // "name{labels}"
 		base, labels := splitKey(stem)
+		sum, count := s.seconds[stem], s.counters[k]
 		declare(base, "summary", "Duration observations (sum/count).")
-		fmt.Fprintf(&b, "%s_sum%s %s\n", base, labels, formatSeconds(s.seconds[stem]))
-		fmt.Fprintf(&b, "%s_count%s %.0f\n", base, labels, s.counters[k])
+		fmt.Fprintf(&b, "%s_sum%s %s\n", base, labels, formatSeconds(sum))
+		fmt.Fprintf(&b, "%s_count%s %.0f\n", base, labels, count)
+		if count > 0 {
+			declare(base+"_avg", "gauge", "Average duration in seconds.")
+			fmt.Fprintf(&b, "%s_avg%s %s\n", base, labels, formatSeconds(sum/count))
+		}
 	}
 	return b.String()
 }

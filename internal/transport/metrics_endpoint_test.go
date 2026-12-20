@@ -50,6 +50,35 @@ func TestMetricsEndpointOnByDefault(t *testing.T) {
 	}
 }
 
+// TestMetricsEndpointExposesAvgGauges mirrors openobserve-mcp-server's metric
+// naming: every duration summary must also surface a *_avg gauge so a single
+// scrape can read the mean without dividing sum/count in the monitoring system.
+func TestMetricsEndpointExposesAvgGauges(t *testing.T) {
+	httpCfg := guardCfg("")
+	srv := httptest.NewServer(newHTTPMux(httpCfg, http.NotFoundHandler(), newSessionGate(httpCfg)))
+	t.Cleanup(srv.Close)
+
+	// Drive real traffic through the mux so an HTTP observation exists.
+	res, err := http.Get(srv.URL + "/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz: %v", err)
+	}
+	res.Body.Close()
+
+	resp, err := http.Get(srv.URL + "/metrics")
+	if err != nil {
+		t.Fatalf("GET /metrics: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "# TYPE docmost_mcp_http_duration_seconds_avg gauge\n") {
+		t.Errorf("missing http avg gauge TYPE:\n%s", body)
+	}
+	if !strings.Contains(string(body), `docmost_mcp_http_duration_seconds_avg{path="/healthz"}`) {
+		t.Errorf("missing http avg gauge sample:\n%s", body)
+	}
+}
+
 // TestMetricsEndpointCanBeDisabled checks DOCMOST_HTTP_METRICS_OFF=true.
 func TestMetricsEndpointCanBeDisabled(t *testing.T) {
 	httpCfg := guardCfg("")

@@ -38,6 +38,43 @@ func TestRenderCounterAndSummary(t *testing.T) {
 	if !strings.Contains(out, `docmost_mcp_tool_duration_seconds_count{tool="get_page"} 1`) {
 		t.Errorf("missing summary _count:\n%s", out)
 	}
+	// Derived avg gauge: 1.5s / 1 observation = 1.5.
+	if !strings.Contains(out, "# HELP docmost_mcp_tool_duration_seconds_avg Average duration in seconds.\n") {
+		t.Errorf("missing avg gauge HELP:\n%s", out)
+	}
+	if !strings.Contains(out, "# TYPE docmost_mcp_tool_duration_seconds_avg gauge\n") {
+		t.Errorf("missing avg gauge TYPE:\n%s", out)
+	}
+	if !strings.Contains(out, `docmost_mcp_tool_duration_seconds_avg{tool="get_page"} 1.5`) {
+		t.Errorf("missing derived avg gauge sample:\n%s", out)
+	}
+}
+
+func TestHTTPDurationAvgMatchesOpenObserveNaming(t *testing.T) {
+	s := NewStore()
+	s.ObserveHTTPRequest("/mcp", http.StatusOK, 100*time.Millisecond)
+	s.ObserveHTTPRequest("/mcp", http.StatusAccepted, 300*time.Millisecond)
+	s.ObserveHTTPRequest("/healthz", http.StatusOK, 2*time.Millisecond)
+
+	out := s.Render()
+	// /mcp: (0.1 + 0.3) / 2 = 0.2s, regardless of status split.
+	if !strings.Contains(out, `docmost_mcp_http_duration_seconds_avg{path="/mcp"} 0.2`) {
+		t.Errorf("missing /mcp avg gauge (expected 0.2s):\n%s", out)
+	}
+	if !strings.Contains(out, `docmost_mcp_http_duration_seconds_avg{path="/healthz"} 0.002`) {
+		t.Errorf("missing /healthz avg gauge (expected 0.002s):\n%s", out)
+	}
+	if !strings.Contains(out, "# TYPE docmost_mcp_http_duration_seconds_avg gauge\n") {
+		t.Errorf("missing http avg gauge TYPE:\n%s", out)
+	}
+	// avg is path-scoped: status must not leak into its labels.
+	if strings.Contains(out, `docmost_mcp_http_duration_seconds_avg{path="/mcp",status=`) {
+		t.Errorf("avg gauge must not carry a status label:\n%s", out)
+	}
+	// Counter still keeps the per-status breakdown.
+	if !strings.Contains(out, `docmost_mcp_http_requests_total{path="/mcp",status="202"} 1`) {
+		t.Errorf("status breakdown lost from counter:\n%s", out)
+	}
 }
 
 func TestRenderEmpty(t *testing.T) {

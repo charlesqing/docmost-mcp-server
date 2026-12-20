@@ -1,0 +1,391 @@
+zabbix_export:
+  version: '7.0'
+  templates:
+    - uuid: 3b0761e107df44e6b113bedf32cf6efd
+      template: 'Docmost MCP Server by HTTP'
+      name: 'Docmost MCP Server by HTTP'
+      description: |
+        Monitors docmost-mcp-server (Go) via its unauthenticated /healthz and
+        /metrics (Prometheus text) endpoints on port 3001.
+
+        Link this template to a host whose Agent/IP interface points at the
+        machine running docmost-mcp-server (e.g. 192.168.0.123). Zabbix server
+        or proxy must be able to reach port {$DOCMOST.METRICS.PORT} directly.
+
+        Discovered series (LLD, from Prometheus-to-JSON):
+        - docmost_mcp_tool_calls_total{tool,status}        -> calls/sec per tool+status
+        - docmost_mcp_tool_duration_seconds{tool} _sum     -> busy time/sec per tool
+        - docmost_mcp_tool_duration_seconds_avg{tool}      -> avg tool duration (ms)
+        - docmost_mcp_http_requests_total{path,status}     -> requests/sec per path+status
+        - docmost_mcp_http_duration_seconds_avg{path}      -> avg HTTP latency (ms)
+
+        The *_avg series are exposed as gauges in seconds by the MCP server;
+        items store raw seconds and set units=ms so Zabbix displays them in
+        milliseconds (Zabbix converts s -> ms), matching openobserve-mcp-server's
+        "HTTP latency (avg)" item naming and millisecond unit.
+
+        Note: /metrics honours DOCMOST_HTTP_ALLOWED_HOSTS (Host-header check).
+        If an allowlist is set on the MCP server, add the host name used in
+        the scrape URL (e.g. the host interface name) to it.
+      groups:
+        - name: Applications
+      macros:
+        - macro: '{$DOCMOST.METRICS.PORT}'
+          value: '3001'
+          description: 'TCP port of the docmost-mcp-server HTTP endpoint'
+        - macro: '{$DOCMOST.TOOL.ERR.RATE}'
+          value: '0.1'
+          description: 'Tool error calls/sec threshold for the warning trigger prototype'
+      items:
+        - uuid: ebd35e73dd7944dc910049226bf094e2
+          name: 'MCP healthz'
+          type: HTTP_AGENT
+          key: docmost.mcp.healthz
+          delay: 30s
+          history: 7d
+          trends: '0'
+          value_type: TEXT
+          url: 'http://{HOST.CONN}:{$DOCMOST.METRICS.PORT}/healthz'
+          request_method: GET
+          tags:
+            - tag: component
+              value: health
+          triggers:
+            - uuid: 1ec63fa3eed244eebf2ffd6758b0d74b
+              expression: 'nodata(/Docmost MCP Server by HTTP/docmost.mcp.healthz,10m)=1'
+              name: 'MCP healthz: no data for 10m'
+              priority: AVERAGE
+              description: 'No healthz data collected for 10 minutes. Usually the endpoint is unreachable from the Zabbix server/proxy, or the host interface does not point at the MCP server.'
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 93cce70812e24933b57c217ee7a82ab4
+              expression: 'find(/Docmost MCP Server by HTTP/docmost.mcp.healthz,,"like","ok")=0'
+              name: 'MCP healthz does not report ok'
+              priority: HIGH
+              description: 'The /healthz endpoint answered but did not contain ok, or the item became unsupported (connection refused, timeout). Check that docmost-mcp-server.service is running on the host.'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 89291a2077094bf394c1e4f59c0b13e9
+          name: 'MCP metrics (raw Prometheus text)'
+          type: HTTP_AGENT
+          key: docmost.mcp.metrics.raw
+          delay: 60s
+          history: 1d
+          trends: '0'
+          value_type: TEXT
+          url: 'http://{HOST.CONN}:{$DOCMOST.METRICS.PORT}/metrics'
+          request_method: GET
+          tags:
+            - tag: component
+              value: metrics
+        - uuid: 021248b79d844dd2867da6b3128b0706
+          name: 'MCP metrics (JSON)'
+          type: DEPENDENT
+          key: docmost.mcp.metrics.json
+          delay: '0'
+          history: 1h
+          trends: '0'
+          value_type: TEXT
+          description: 'Prometheus-to-JSON conversion of the raw scrape; master item for LLD.'
+          preprocessing:
+            - type: PROMETHEUS_TO_JSON
+              parameters: []
+          master_item:
+            key: docmost.mcp.metrics.raw
+          tags:
+            - tag: component
+              value: metrics
+        - uuid: 76ba8b7ad162462c9d1f225be1272c24
+          name: 'MCP HTTP 5xx requests'
+          type: DEPENDENT
+          key: docmost.mcp.http.5xx.rate
+          delay: '0'
+          history: 14d
+          trends: '0'
+          value_type: FLOAT
+          units: r/s
+          description: 'Rate of all HTTP 5xx responses across paths; mirrors openobserve-mcp-server 5xx item.'
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var lines = value.split('\n'), sum = 0;
+                  for (var i = 0; i < lines.length; i++) {
+                    var line = lines[i];
+                    if (line.indexOf('docmost_mcp_http_requests_total') !== 0) continue;
+                    if (line.indexOf('status="5') < 0) continue;
+                    var parts = line.split(' ');
+                    var v = parseFloat(parts[parts.length - 1]);
+                    if (!isNaN(v)) sum += v;
+                  }
+                  return sum;
+            - type: CHANGE_PER_SECOND
+          master_item:
+            key: docmost.mcp.metrics.raw
+          tags:
+            - tag: component
+              value: http
+      discovery_rules:
+        - uuid: 4c61388602114d4d9f670f1a47a6382d
+          name: 'Tool calls discovery'
+          type: DEPENDENT
+          key: docmost.mcp.tool.discovery
+          delay: '0'
+          lifetime: 30d
+          master_item:
+            key: docmost.mcp.metrics.json
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var s = JSON.parse(value), out = [];
+                  for (var i = 0; i < s.length; i++) {
+                    var d = s[i];
+                    if (d.name === 'docmost_mcp_tool_calls_total') {
+                      out.push({'{#TOOL}': d.labels.tool, '{#STATUS}': d.labels.status});
+                    }
+                  }
+                  return JSON.stringify({'data': out});
+          trigger_prototypes:
+            - uuid: 475a2b215589483a807e66c34045ef2b
+              expression: 'min(/Docmost MCP Server by HTTP/docmost.mcp.tool.errors.rate[{#TOOL}],5m)>{$DOCMOST.TOOL.ERR.RATE}'
+              name: 'High tool error rate: {#TOOL}'
+              priority: WARNING
+              description: |
+                Tool "{#TOOL}" is returning errors at more than {$DOCMOST.TOOL.ERR.RATE}
+                calls/sec sustained for 5 minutes. Check docmost-mcp-server logs and
+                the Docmost backend.
+              tags:
+                - tag: component
+                  value: tools
+          item_prototypes:
+            - uuid: 25c97e8dcf254a1db56e982ade11f3e2
+              name: 'Tool calls/sec: {#TOOL} ({#STATUS})'
+              type: DEPENDENT
+              key: 'docmost.mcp.tool.calls.rate[{#TOOL},{#STATUS}]'
+              delay: '0'
+              history: 14d
+              value_type: FLOAT
+              description: 'Rate of docmost_mcp_tool_calls_total for this tool+status pair.'
+              preprocessing:
+                - type: PROMETHEUS_PATTERN
+                  parameters:
+                    - 'docmost_mcp_tool_calls_total{tool="{#TOOL}",status="{#STATUS}"}'
+                    - value
+                - type: CHANGE_PER_SECOND
+              master_item:
+                key: docmost.mcp.metrics.raw
+              tags:
+                - tag: component
+                  value: tools
+                - tag: tool
+                  value: '{#TOOL}'
+                - tag: status
+                  value: '{#STATUS}'
+            - uuid: ddf440b3df224e2eba3bb6dc2420ba3b
+              name: 'Tool errors/sec: {#TOOL}'
+              type: DEPENDENT
+              key: 'docmost.mcp.tool.errors.rate[{#TOOL}]'
+              delay: '0'
+              history: 14d
+              value_type: FLOAT
+              description: 'Rate of docmost_mcp_tool_calls_total{status="error"} for this tool; 0 when no error series exists yet.'
+              preprocessing:
+                - type: PROMETHEUS_PATTERN
+                  parameters:
+                    - 'docmost_mcp_tool_calls_total{tool="{#TOOL}",status="error"}'
+                    - value
+                  error_handler: CUSTOM_VALUE
+                  error_handler_params: '0'
+                - type: CHANGE_PER_SECOND
+              master_item:
+                key: docmost.mcp.metrics.raw
+              tags:
+                - tag: component
+                  value: tools
+                - tag: tool
+                  value: '{#TOOL}'
+        - uuid: 5e00f2f8addd4dd1a9e4d7412d51ca83
+          name: 'HTTP requests discovery'
+          type: DEPENDENT
+          key: docmost.mcp.http.discovery
+          delay: '0'
+          lifetime: 30d
+          master_item:
+            key: docmost.mcp.metrics.json
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var s = JSON.parse(value), out = [];
+                  for (var i = 0; i < s.length; i++) {
+                    var d = s[i];
+                    if (d.name === 'docmost_mcp_http_requests_total') {
+                      out.push({'{#PATH}': d.labels.path, '{#STATUS}': d.labels.status});
+                    }
+                  }
+                  return JSON.stringify({'data': out});
+          item_prototypes:
+            - uuid: 8b88a50c273b49ddb1f2e98f3affdf8c
+              name: 'MCP requests/sec: {#PATH} ({#STATUS})'
+              type: DEPENDENT
+              key: 'docmost.mcp.http.rate[{#PATH},{#STATUS}]'
+              delay: '0'
+              history: 14d
+              value_type: FLOAT
+              description: 'Rate of docmost_mcp_http_requests_total for this path+status pair.'
+              preprocessing:
+                - type: PROMETHEUS_PATTERN
+                  parameters:
+                    - 'docmost_mcp_http_requests_total{path="{#PATH}",status="{#STATUS}"}'
+                    - value
+                - type: CHANGE_PER_SECOND
+              master_item:
+                key: docmost.mcp.metrics.raw
+              tags:
+                - tag: component
+                  value: http
+                - tag: path
+                  value: '{#PATH}'
+                - tag: status
+                  value: '{#STATUS}'
+        - uuid: 524ccf797bb04c23bf2c3474aa9679f7
+          name: 'Tool busy time discovery'
+          type: DEPENDENT
+          key: docmost.mcp.toolbusy.discovery
+          delay: '0'
+          lifetime: 30d
+          master_item:
+            key: docmost.mcp.metrics.json
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var s = JSON.parse(value), seen = {}, out = [];
+                  for (var i = 0; i < s.length; i++) {
+                    var d = s[i];
+                    if (d.name === 'docmost_mcp_tool_duration_seconds_sum' && !seen[d.labels.tool]) {
+                      seen[d.labels.tool] = 1;
+                      out.push({'{#TOOL}': d.labels.tool});
+                    }
+                  }
+                  return JSON.stringify({'data': out});
+          item_prototypes:
+            - uuid: 31fb71407b994e7dbc99eb57a012cc06
+              name: 'Tool busy time/sec: {#TOOL}'
+              type: DEPENDENT
+              key: 'docmost.mcp.tool.busy.rate[{#TOOL}]'
+              delay: '0'
+              history: 14d
+              value_type: FLOAT
+              units: s
+              description: 'Rate of docmost_mcp_tool_duration_seconds_sum for this tool (seconds of work per second).'
+              preprocessing:
+                - type: PROMETHEUS_PATTERN
+                  parameters:
+                    - 'docmost_mcp_tool_duration_seconds_sum{tool="{#TOOL}"}'
+                    - value
+                - type: CHANGE_PER_SECOND
+              master_item:
+                key: docmost.mcp.metrics.raw
+              tags:
+                - tag: component
+                  value: tools
+                - tag: tool
+                  value: '{#TOOL}'
+        - uuid: 58c3e5de487c4267bf1b7af4a14af5e0
+          name: 'HTTP latency discovery'
+          type: DEPENDENT
+          key: docmost.mcp.http.latency.discovery
+          delay: '0'
+          lifetime: 30d
+          master_item:
+            key: docmost.mcp.metrics.json
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var s = JSON.parse(value), seen = {}, out = [];
+                  for (var i = 0; i < s.length; i++) {
+                    var d = s[i];
+                    if (d.name === 'docmost_mcp_http_duration_seconds_avg' && !seen[d.labels.path]) {
+                      seen[d.labels.path] = 1;
+                      out.push({'{#PATH}': d.labels.path});
+                    }
+                  }
+                  return JSON.stringify({'data': out});
+          item_prototypes:
+            - uuid: deaeba8fbe1640d4ad903d3fc7abcc9f
+              name: 'MCP latency (avg): {#PATH}'
+              type: DEPENDENT
+              key: 'docmost.mcp.http.latency.avg[{#PATH}]'
+              delay: '0'
+              history: 14d
+              value_type: FLOAT
+              units: ms
+              description: 'Average HTTP request duration for {#PATH}; raw seconds, displayed as ms via units=ms (Zabbix converts s -> ms).'
+              preprocessing:
+                - type: PROMETHEUS_PATTERN
+                  parameters:
+                    - 'docmost_mcp_http_duration_seconds_avg{path="{#PATH}"}'
+                    - value
+                  error_handler: CUSTOM_VALUE
+                  error_handler_params: '0'
+              master_item:
+                key: docmost.mcp.metrics.raw
+              tags:
+                - tag: component
+                  value: http
+                - tag: path
+                  value: '{#PATH}'
+        - uuid: e2577d38695b42f28c3462d5b60c39c6
+          name: 'Tool latency discovery'
+          type: DEPENDENT
+          key: docmost.mcp.tool.latency.discovery
+          delay: '0'
+          lifetime: 30d
+          master_item:
+            key: docmost.mcp.metrics.json
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var s = JSON.parse(value), seen = {}, out = [];
+                  for (var i = 0; i < s.length; i++) {
+                    var d = s[i];
+                    if (d.name === 'docmost_mcp_tool_duration_seconds_avg' && !seen[d.labels.tool]) {
+                      seen[d.labels.tool] = 1;
+                      out.push({'{#TOOL}': d.labels.tool});
+                    }
+                  }
+                  return JSON.stringify({'data': out});
+          item_prototypes:
+            - uuid: a3d8b6ec4f5b4d91badb0cd2ec77482c
+              name: 'Tool latency (avg): {#TOOL}'
+              type: DEPENDENT
+              key: 'docmost.mcp.tool.latency.avg[{#TOOL}]'
+              delay: '0'
+              history: 14d
+              value_type: FLOAT
+              units: ms
+              description: 'Average tool call duration for {#TOOL}; raw seconds, displayed as ms via units=ms (Zabbix converts s -> ms).'
+              preprocessing:
+                - type: PROMETHEUS_PATTERN
+                  parameters:
+                    - 'docmost_mcp_tool_duration_seconds_avg{tool="{#TOOL}"}'
+                    - value
+                  error_handler: CUSTOM_VALUE
+                  error_handler_params: '0'
+              master_item:
+                key: docmost.mcp.metrics.raw
+              tags:
+                - tag: component
+                  value: tools
+                - tag: tool
+                  value: '{#TOOL}'
+  template_groups:
+    - uuid: 09a2d1cee32749c181c79f60c62f7159
+      name: Applications
+
