@@ -151,6 +151,7 @@ The binary loads a dotenv file at startup — `.env` in the working directory by
 | `DOCMOST_DETECT_MARKDOWN_LOSS` | no | Add `markdown_loses` to `get_page` when Markdown drops tables/callouts/mentions/colours. Default `true`. |
 | `DOCMOST_BUSY_WINDOW_MS` | no | Refuse a full replace if someone else saved within this window. Default `60000`; `0` disables. |
 | `DOCMOST_API_TIMEOUT_MS` | no | Deadline for each Docmost API call. Default `30000` (uploads/exports use 120000 regardless); minimum `1000`. |
+| `DOCMOST_HTTP_METRICS_OFF` | no | `true` disables the unauthenticated `/metrics` endpoint (Prometheus text: tool calls, durations, request counts). Default `false` — metrics on. |
 
 Email/password is preferred. The JWT is cached under `~/.docmost-mcp-server/session.json` and refreshed on 401. MFA accounts cannot complete login here — use `DOCMOST_AUTH_TOKEN` instead.
 
@@ -181,6 +182,8 @@ DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
 
 Sessions are **stateful**: every client session gets its own Docmost client (JWT cache and version probe), a server-generated `mcp-session-id` response header, and is reclaimed after 30 minutes idle. Send `DELETE /mcp` with that header to end a session explicitly. `GET /healthz` is unauthenticated and returns `{"status":"ok","sessions":N}` for liveness probes.
 
+`GET /metrics` serves a dependency-free Prometheus text exposition: `docmost_mcp_tool_calls_total{tool,status}`, `docmost_mcp_tool_duration_seconds{tool}` and `docmost_mcp_http_requests_total{path,status}` — scrape it straight into Prometheus/Zabbix. It honours the Host allowlist like `/healthz`, exposes no tokens or page content, and unknown paths collapse to an `/other` label so scanner noise cannot grow the series. Disable with `DOCMOST_HTTP_METRICS_OFF=true`. The binary also runs a best-effort startup probe against Docmost (logged to stderr, never fatal) so misconfigured URLs or credentials surface immediately at boot.
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `DOCMOST_HTTP_HOST` | `127.0.0.1` | Bind address. Loopback by default. |
@@ -191,6 +194,7 @@ Sessions are **stateful**: every client session gets its own Docmost client (JWT
 | `DOCMOST_HTTP_JSON_RESPONSE` | `false` | Reply with plain JSON instead of an SSE stream. |
 | `DOCMOST_HTTP_MAX_SESSIONS` | `50` | Concurrent session limit; new handshakes get `503` when full. |
 | `DOCMOST_HTTP_SESSION_TTL_MS` | `1800000` | Idle session timeout; minimum `1000`, `0` disables expiry. |
+| `DOCMOST_HTTP_METRICS_OFF` | `false` | Set `true` to disable the `/metrics` endpoint. |
 
 Requests are capped at 4 MiB. Invalid JSON gets `400`, unknown session ids get `404`, wrong methods get `405`. Start with `DOCMOST_HTTP_TOKEN` **before** changing `DOCMOST_HTTP_HOST` to a non-loopback address — anyone who can reach the port would otherwise inherit the configured Docmost account. A warning is logged when the endpoint is exposed without a token. Session-cap checks reserve a slot before the async handshake, so concurrent `initialize` calls cannot overrun `maxSessions`.
 

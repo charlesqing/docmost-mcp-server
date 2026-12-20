@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-20
+
+### Added
+
+- **`/metrics` endpoint** (Streamable HTTP mode): dependency-free Prometheus text exposition — `docmost_mcp_tool_calls_total{tool,status}`, `docmost_mcp_tool_duration_seconds{tool}`, `docmost_mcp_http_requests_total{path,status}` — ready for Prometheus/Zabbix scraping. On by default; honours the Host allowlist like `/healthz`; unknown paths collapse to `/other` so scanner noise cannot grow the series; disable with `DOCMOST_HTTP_METRICS_OFF=true`.
+- **Startup probe**: a best-effort reachability/credentials check against Docmost at boot (reuses the lazy version probe, stderr only, never fatal) so misconfigured URLs or credentials surface immediately.
+- **Response body caps**: JSON/API responses are capped at 32 MiB and export downloads at 512 MiB (`LimitReader` + explicit error) so a misbehaving backend or runaway export cannot OOM the process.
+
+### Changed
+
+- `deploy/docmost-mcp-server.service` moved from full namespace sandbox to **light hardening**: `ProtectSystem=strict`, `ProtectHome=true` and `PrivateTmp=true` are removed; the dedicated `docmost-mcp` user, `NoNewPrivileges=true`, `UMask=0077` and `StateDirectory` stay. Rationale: the namespace sandbox made `export_page`/`export_space`/`upload_attachment` effectively unusable under systemd (read-only rootfs, private tmp), and its documented workaround (pointing `output_path` at `/var/lib/docmost-mcp/`) was rejected by the app-level export confinement anyway. The non-root service user remains the security boundary. This corrects the `/var/lib/docmost-mcp` advice in the 0.2.3 notes below.
+
 ## [0.2.3] - 2026-12-19
 
 ### Changed

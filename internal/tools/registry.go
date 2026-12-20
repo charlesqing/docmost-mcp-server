@@ -19,6 +19,7 @@ import (
 
 	"github.com/charlesqing/docmost-mcp-server/internal/core"
 	apperrors "github.com/charlesqing/docmost-mcp-server/internal/errors"
+	"github.com/charlesqing/docmost-mcp-server/internal/metrics"
 	"github.com/charlesqing/docmost-mcp-server/internal/safety"
 	"github.com/charlesqing/docmost-mcp-server/internal/util"
 )
@@ -45,11 +46,20 @@ func applyHints(tool mcp.Tool, kind Kind) mcp.Tool {
 
 // wrap builds a handler: write/destructive tools check the read-only gate,
 // results are serialised like TS textResult, errors become isError results.
-func wrap(client *core.Client, kind Kind, fn func(ctx context.Context, args map[string]any) (any, error)) server.ToolHandlerFunc {
+// Every invocation is recorded into metrics.Default regardless of transport.
+func wrap(client *core.Client, kind Kind, toolName string,
+	fn func(ctx context.Context, args map[string]any) (any, error)) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (result *mcp.CallToolResult, err error) {
+		start := time.Now()
+		status := "ok"
 		defer func() {
+			metrics.Default.IncCounter("docmost_mcp_tool_calls_total",
+				map[string]string{"tool": toolName, "status": status})
+			metrics.Default.ObserveDuration("docmost_mcp_tool_duration_seconds",
+				map[string]string{"tool": toolName}, time.Since(start))
 			// Tool handlers may use must() for short error flow; keep panics local.
 			if r := recover(); r != nil {
+				status = "error"
 				if e, ok := r.(error); ok {
 					result, err = mcp.NewToolResultError(e.Error()), nil
 				} else {
@@ -60,11 +70,13 @@ func wrap(client *core.Client, kind Kind, fn func(ctx context.Context, args map[
 		args := req.GetArguments()
 		if kind != KindRead {
 			if err := client.AssertMutable(); err != nil {
+				status = "error"
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 		}
 		result0, err := fn(ctx, args)
 		if err != nil {
+			status = "error"
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		return mcp.NewToolResultText(util.TextResult(result0)), nil
@@ -73,7 +85,7 @@ func wrap(client *core.Client, kind Kind, fn func(ctx context.Context, args map[
 
 func addTool(s *server.MCPServer, client *core.Client, kind Kind, tool mcp.Tool,
 	fn func(ctx context.Context, args map[string]any) (any, error)) {
-	s.AddTool(applyHints(tool, kind), wrap(client, kind, fn))
+	s.AddTool(applyHints(tool, kind), wrap(client, kind, tool.Name, fn))
 }
 
 // ---- argument helpers (JSON decode makes numbers float64) ----
@@ -319,11 +331,17 @@ func exportZip(ctx context.Context, client *core.Client, path string, body map[s
 		return nil, err
 	}
 	defer resp.Body.Close()
-	bytes, err := io.ReadAll(resp.Body)
+	// Cap the download so a huge or runaway export cannot OOM the process;
+	// 512 MiB is far above any realistic page/space archive.
+	const maxExportBytes = 512 << 20
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, maxExportBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	fileName := util.ExportFileName(resp.Header.Get("Content-Disposition"), resp.Header.Get("Content-Type"), bytes, fallbackName)
+	if len(payload) > maxExportBytes {
+		return nil, apperrors.NewDocmostError("export archive exceeds the 512 MiB download cap")
+	}
+	fileName := util.ExportFileName(resp.Header.Get("Content-Disposition"), resp.Header.Get("Content-Type"), payload, fallbackName)
 	// Same confinement as upload_attachment: page content can carry injection
 	// instructions, so output_path must never escape the working/temp roots.
 	var dest string
@@ -340,13 +358,13 @@ func exportZip(ctx context.Context, client *core.Client, path string, body map[s
 			return nil, err
 		}
 	}
-	if err := os.WriteFile(dest, bytes, 0o600); err != nil {
+	if err := os.WriteFile(dest, payload, 0o600); err != nil {
 		return nil, err
 	}
 	return util.Json{
 		"path":       dest,
 		"fileName":   fileName,
-		"bytes":      float64(len(bytes)),
+		"bytes":      float64(len(payload)),
 		"contentType": resp.Header.Get("Content-Type"),
 	}, nil
 }

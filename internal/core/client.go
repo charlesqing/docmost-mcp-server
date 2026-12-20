@@ -943,10 +943,20 @@ func extractToken(body any) string {
 	return ""
 }
 
+// maxResponseBytes caps JSON/API response bodies so a misbehaving or
+// compromised Docmost backend cannot OOM the process with one huge reply.
+const maxResponseBytes = 32 << 20 // 32 MiB
+
 func parseBody(resp *http.Response) (any, error) {
-	text, err := io.ReadAll(resp.Body)
+	if resp.ContentLength > maxResponseBytes {
+		return nil, fmt.Errorf("response body of %d bytes exceeds the %d MiB cap", resp.ContentLength, maxResponseBytes>>20)
+	}
+	text, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(text) > maxResponseBytes {
+		return nil, fmt.Errorf("response body exceeds the %d MiB cap", maxResponseBytes>>20)
 	}
 	s := string(text)
 	if s == "" {

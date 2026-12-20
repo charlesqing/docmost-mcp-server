@@ -20,6 +20,7 @@ import (
 
 	"github.com/charlesqing/docmost-mcp-server/internal/config"
 	"github.com/charlesqing/docmost-mcp-server/internal/core"
+	"github.com/charlesqing/docmost-mcp-server/internal/metrics"
 	"github.com/charlesqing/docmost-mcp-server/internal/tools"
 	"github.com/charlesqing/docmost-mcp-server/internal/version"
 )
@@ -49,6 +50,48 @@ func RunStdio(cfg config.Config, client *core.Client) error {
 	return server.ServeStdio(s)
 }
 
+func newHTTPMux(httpCfg config.HTTPConfig, mcpHandler http.Handler, gate *sessionGateState) http.Handler {
+	mux := http.NewServeMux()
+	// Liveness probe skips auth (for load balancers) but honours the Host
+	// allowlist, like the TS server.
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if !hostAllowed(r, httpCfg) {
+			writeJSONRPCError(w, http.StatusForbidden, -32000, "Forbidden Host header")
+			return
+		}
+		w.Header().Set("content-type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprintf(w, `{"status":"ok","sessions":%d}`, gate.count())
+	})
+	// Auth runs before the session gate: an unauthenticated request must not
+	// be able to free gate slots via DELETE or probe the 503 state.
+	mux.Handle(httpCfg.Path, guard(gate.middleware(mcpHandler), httpCfg))
+	// /metrics: Prometheus text exposition, off by default via
+	// DOCMOST_HTTP_METRICS_OFF=true. Host allowlist applies like /healthz;
+	// the payload exposes tool names and traffic stats only, never tokens.
+	if !httpCfg.MetricsOff {
+		mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+			if !hostAllowed(r, httpCfg) {
+				writeJSONRPCError(w, http.StatusForbidden, -32000, "Forbidden Host header")
+				return
+			}
+			w.Header().Set("Content-Type", metrics.ContentType)
+			_, _ = io.WriteString(w, metrics.Default.Render())
+		})
+	}
+
+	// Request metrics for every route; unknown paths collapse to "/other" so
+	// scanner noise cannot grow the metrics maps without limit.
+	knownRoutes := map[string]bool{httpCfg.Path: true, "/healthz": true, "/metrics": true}
+	routeOf := func(r *http.Request) string {
+		if knownRoutes[r.URL.Path] {
+			return r.URL.Path
+		}
+		return "/other"
+	}
+	return metrics.Default.RouteMiddleware(routeOf, mux)
+}
+
 // RunHTTP serves MCP over Streamable HTTP with Bearer auth, host allowlist,
 // 4 MiB body cap, idle-session TTL and an unauthenticated healthz probe.
 func RunHTTP(cfg config.Config, client *core.Client) error {
@@ -71,30 +114,15 @@ func RunHTTP(cfg config.Config, client *core.Client) error {
 		opts = append(opts, server.WithDisableStreaming(true))
 	}
 	mcpHandler := server.NewStreamableHTTPServer(s, opts...)
-
-	mux := http.NewServeMux()
-	// Liveness probe skips auth (for load balancers) but honours the Host
-	// allowlist, like the TS server.
 	gate := newSessionGate(httpCfg)
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		if !hostAllowed(r, httpCfg) {
-			writeJSONRPCError(w, http.StatusForbidden, -32000, "Forbidden Host header")
-			return
-		}
-		w.Header().Set("content-type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		fmt.Fprintf(w, `{"status":"ok","sessions":%d}`, gate.count())
-	})
-	// Auth runs before the session gate: an unauthenticated request must not
-	// be able to free gate slots via DELETE or probe the 503 state.
-	mux.Handle(httpCfg.Path, guard(gate.middleware(mcpHandler), httpCfg))
+	handler := newHTTPMux(httpCfg, mcpHandler, gate)
 
 	addr := net.JoinHostPort(httpCfg.Host, fmt.Sprintf("%d", httpCfg.Port))
 	log.Printf("[docmost-mcp-server] Streamable HTTP listening on http://%s:%d%s", httpCfg.Host, httpCfg.Port, httpCfg.Path)
 	if httpCfg.Token == "" && !loopbackHosts[httpCfg.Host] {
 		log.Printf("[docmost-mcp-server] WARNING: listening on a non-loopback interface without DOCMOST_HTTP_TOKEN; anyone who can reach this port can use your Docmost credentials.")
 	}
-	srv := &http.Server{Addr: addr, Handler: mux}
+	srv := &http.Server{Addr: addr, Handler: handler}
 	return srv.ListenAndServe()
 }
 

@@ -181,6 +181,8 @@ DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
 
 会话是**有状态**的：每个客户端会话拥有自己的 Docmost 客户端（JWT 缓存与版本探测）、服务器生成的 `mcp-session-id` 响应头，空闲 30 分钟后回收。发送带该头的 `DELETE /mcp` 可显式结束会话。`GET /healthz` 免认证，返回 `{"status":"ok","sessions":N}` 供存活探测。
 
+`GET /metrics` 提供零依赖的 Prometheus 文本指标：`docmost_mcp_tool_calls_total{tool,status}`、`docmost_mcp_tool_duration_seconds{tool}` 和 `docmost_mcp_http_requests_total{path,status}`——可直接接入 Prometheus/Zabbix 抓取。它与 `/healthz` 一样受 Host 白名单约束，不暴露任何 token 或页面内容，未知路径折叠为 `/other` 标签以防扫描噪音撑爆序列。用 `DOCMOST_HTTP_METRICS_OFF=true` 可关闭。二进制启动时还会对 Docmost 做一次 best-effort 探测（只输出到 stderr，绝不阻塞/致命），URL 或凭据配错会在启动瞬间暴露。
+
 | 变量 | 默认值 | 用途 |
 |---|---|---|
 | `DOCMOST_HTTP_HOST` | `127.0.0.1` | 绑定地址。默认回环。 |
@@ -191,6 +193,7 @@ DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
 | `DOCMOST_HTTP_JSON_RESPONSE` | `false` | 以普通 JSON 而非 SSE 流响应。 |
 | `DOCMOST_HTTP_MAX_SESSIONS` | `50` | 并发会话上限；满员时新握手返回 `503`。 |
 | `DOCMOST_HTTP_SESSION_TTL_MS` | `1800000` | 空闲会话超时；最小 `1000`，`0` 关闭过期。 |
+| `DOCMOST_HTTP_METRICS_OFF` | `false` | 设为 `true` 关闭 `/metrics` 端点。 |
 
 请求体上限 4 MiB。非法 JSON 返回 `400`，未知会话 id 返回 `404`，错误方法返回 `405`。在把 `DOCMOST_HTTP_HOST` 改为非回环地址**之前**先设置 `DOCMOST_HTTP_TOKEN`——否则任何能访问该端口的人都会继承所配置的 Docmost 账号。无 token 暴露端点时会记录警告。会话上限检查在异步握手前预留名额，并发 `initialize` 不会突破 `maxSessions`。
 

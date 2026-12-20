@@ -3,8 +3,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/charlesqing/docmost-mcp-server/internal/config"
 	"github.com/charlesqing/docmost-mcp-server/internal/core"
@@ -36,6 +38,18 @@ func run() (err error) {
 	}
 	cfg := config.Load()
 	client := core.NewClient(cfg)
+	// Best-effort startup probe: validates backend reachability and
+	// credentials early. The result is cached in the client (ProbeVersion is
+	// lazy), so this also primes the session. Failure only warns — the server
+	// can boot before Docmost is reachable.
+	pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	probe := client.ProbeVersion(pctx)
+	pcancel()
+	if probe.Error != "" {
+		fmt.Fprintf(os.Stderr, "[docmost-mcp-server] startup probe failed (continuing anyway): %s\n", probe.Error)
+	} else {
+		fmt.Fprintf(os.Stderr, "[docmost-mcp-server] startup probe ok: Docmost reachable, version %s\n", probe.Version)
+	}
 	if cfg.Transport == "http" {
 		return transport.RunHTTP(cfg, client)
 	}

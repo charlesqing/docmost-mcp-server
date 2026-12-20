@@ -35,6 +35,7 @@ type HTTPConfig struct {
 	JSONResponse bool
 	MaxSessions  int
 	SessionTTLms int64
+	MetricsOff   bool
 }
 
 // DefaultHTTPConfig mirrors DEFAULT_HTTP_CONFIG in config.ts.
@@ -252,6 +253,7 @@ func httpConfig() HTTPConfig {
 		JSONResponse: parseFlag("DOCMOST_HTTP_JSON_RESPONSE", os.Getenv("DOCMOST_HTTP_JSON_RESPONSE"), boolPtr(false)),
 		MaxSessions:  httpMaxSessions(),
 		SessionTTLms: httpSessionTTLms(),
+		MetricsOff:   parseFlag("DOCMOST_HTTP_METRICS_OFF", os.Getenv("DOCMOST_HTTP_METRICS_OFF"), boolPtr(false)),
 	}
 }
 
