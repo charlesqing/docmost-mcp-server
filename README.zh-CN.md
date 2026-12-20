@@ -181,7 +181,7 @@ DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
 
 会话是**有状态**的：每个客户端会话拥有自己的 Docmost 客户端（JWT 缓存与版本探测）、服务器生成的 `mcp-session-id` 响应头，空闲 30 分钟后回收。发送带该头的 `DELETE /mcp` 可显式结束会话。`GET /healthz` 免认证，返回 `{"status":"ok","sessions":N}` 供存活探测。
 
-`GET /metrics` 提供零依赖的 Prometheus 文本指标：`docmost_mcp_tool_calls_total{tool,status}`、`docmost_mcp_tool_duration_seconds{tool}` 和 `docmost_mcp_http_requests_total{path,status}`——可直接接入 Prometheus/Zabbix 抓取。它与 `/healthz` 一样受 Host 白名单约束，不暴露任何 token 或页面内容，未知路径折叠为 `/other` 标签以防扫描噪音撑爆序列。用 `DOCMOST_HTTP_METRICS_OFF=true` 可关闭。二进制启动时还会对 Docmost 做一次 best-effort 探测（只输出到 stderr，绝不阻塞/致命），URL 或凭据配错会在启动瞬间暴露。
+`GET /metrics` 提供零依赖的 Prometheus 文本指标：`docmost_mcp_tool_calls_total{tool,status}`、`docmost_mcp_tool_duration_seconds{tool}`（含 `_avg` gauge）、`docmost_mcp_http_requests_total{path,status}` 与 `docmost_mcp_http_duration_seconds_avg{path}`——可直接接入 Prometheus/Zabbix 抓取。它与 `/healthz` 一样受 Host 白名单约束，不暴露任何 token 或页面内容，未知路径折叠为 `/other` 标签以防扫描噪音撑爆序列。用 `DOCMOST_HTTP_METRICS_OFF=true` 可关闭。二进制启动时还会对 Docmost 做一次 best-effort 探测（只输出到 stderr，绝不阻塞/致命），URL 或凭据配错会在启动瞬间暴露。
 
 | 变量 | 默认值 | 用途 |
 |---|---|---|

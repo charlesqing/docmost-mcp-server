@@ -5,12 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.5] - 2026-12-20
 
 ### Added
 
 - **`*_duration_seconds_avg` gauges** in `/metrics`: `docmost_mcp_http_duration_seconds_avg{path}` and `docmost_mcp_tool_duration_seconds_avg{tool}` are derived from the existing sum/count summaries at render time (no extra state), using the same naming and HELP text as openobserve-mcp-server. A Zabbix item can now read the mean from a single sample instead of dividing `sum/count` itself.
-- **`deploy/zabbix/` template v2**: two new discovery rules — HTTP latency (`MCP latency (avg): {#PATH}`) and tool latency (`Tool latency (avg): {#TOOL}`), scraped from the `*_avg` gauges with `units=ms` so Zabbix displays milliseconds (matching openobserve's "HTTP latency (avg)" item) — plus a static `MCP HTTP 5xx requests` rate item (JS aggregation over `docmost_mcp_http_requests_total{status="5xx"}`).
+- **`deploy/zabbix/` template v2/v3**, rewritten to mirror openobserve-mcp-server's monitoring surface end to end:
+  - item naming: `Docmost MCP: Healthz` / `Docmost MCP: Metrics raw` / `Docmost MCP: Metrics JSON`, discovered items `Docmost MCP [{#PATH}]: HTTP {#STATUS} requests`, `Docmost MCP [{#PATH}]: HTTP latency (avg)`, `Docmost MCP [{#PATH}]: HTTP 5xx requests`, and the tool series `Docmost MCP [{#TOOL}]: Tool calls ({#STATUS})` / `Tool errors` / `Tool busy time` / `Tool latency (avg)`;
+  - units: request-rate items use `!r/s` (no K/M/G scaling), latency items store raw seconds with `units=ms` so Zabbix displays milliseconds, matching openobserve;
+  - 5xx is now discovered per path (JS aggregation over `docmost_mcp_http_requests_total{status="5xx"}` per route) instead of one global item;
+  - history 31d / trends 365d on numeric items; template-level tags `class: application`, `target: docmost-mcp`.
+
+### Changed
+
+- Zabbix keys updated to match (`docmost.mcp.http.requests[{#PATH},{#STATUS}]`, `docmost.mcp.tool.errors[{#TOOL}]`, ...); the tool-error trigger prototype follows the new key.
 
 ## [0.2.4] - 2026-12-20
 
