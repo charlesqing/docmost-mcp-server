@@ -39,16 +39,31 @@ func run() (err error) {
 	cfg := config.Load()
 	client := core.NewClient(cfg)
 	// Best-effort startup probe: validates backend reachability and
-	// credentials early. The result is cached in the client (ProbeVersion is
-	// lazy), so this also primes the session. Failure only warns — the server
-	// can boot before Docmost is reachable.
-	pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
-	probe := client.ProbeVersion(pctx)
-	pcancel()
-	if probe.Error != "" {
-		fmt.Fprintf(os.Stderr, "[docmost-mcp-server] startup probe failed (continuing anyway): %s\n", probe.Error)
+	// credentials early. It runs in the background so the transport starts
+	// listening immediately — a slow or unresponsive Docmost /api/version
+	// endpoint must not delay every restart by the probe budget. The result
+	// is cached in the client (ProbeVersion is lazy + mutex-guarded), so
+	// this also primes the session. Failure only warns; DOCMOST_PROBE_OFF
+	// skips the probe entirely.
+	if cfg.ProbesOff {
+		fmt.Fprintln(os.Stderr, "[docmost-mcp-server] startup probe disabled (DOCMOST_PROBE_OFF=true)")
 	} else {
-		fmt.Fprintf(os.Stderr, "[docmost-mcp-server] startup probe ok: Docmost reachable, version %s\n", probe.Version)
+		// Budget = the configured API timeout (default 30s), not a short
+		// fixed value: self-hosted Docmost's /api/version endpoint can take
+		// ~5s to answer even with a valid token, so a 5s budget failed on
+		// every boot. The probe runs in the background, so a large budget
+		// costs nothing — the transport listens immediately regardless.
+		go func() {
+			pctx, pcancel := context.WithTimeout(context.Background(),
+				time.Duration(core.APITimeoutMs())*time.Millisecond)
+			defer pcancel()
+			probe := client.ProbeVersion(pctx)
+			if probe.Error != "" {
+				fmt.Fprintf(os.Stderr, "[docmost-mcp-server] startup probe failed (continuing anyway): %s\n", probe.Error)
+			} else {
+				fmt.Fprintf(os.Stderr, "[docmost-mcp-server] startup probe ok: Docmost reachable, version %s\n", probe.Version)
+			}
+		}()
 	}
 	if cfg.Transport == "http" {
 		return transport.RunHTTP(cfg, client)

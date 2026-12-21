@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.6] - 2026-12-21
+
+### Fixed
+
+- **Startup probe no longer delays listening.** The probe (`POST /api/version`, 5s budget) previously ran synchronously before the transport started, so a Docmost whose `/api/version` endpoint hangs added ~5s of downtime to every restart. It now runs in the background; the server listens immediately and the probe result (success or failure) is cached as before.
+- **Probe budget now matches the configured API timeout.** Self-hosted Docmost answers `POST /api/version` in ~5s even with a valid token (verified on 0.98.1: 200 in 5.01s), so the fixed 5s probe budget failed on every boot. The budget is now `DOCMOST_API_TIMEOUT_MS` (default 30s). The probe runs in the background, so the larger budget costs nothing — listening is never delayed.
+- **Probe timeout error text is honest now.** When the caller context (the probe budget) expired first, the error quoted the 30s client timeout (`timed out after 30000ms`) that never applied. It now reports `canceled by caller context deadline`, and the per-request client timeout still reports its own deadline correctly.
+- `ProbeVersion` and `AssertWritable` are mutex-guarded so the background startup goroutine and live tool calls cannot race or fire duplicate probes.
+
+### Added
+
+- `DOCMOST_PROBE_OFF=true` skips the startup probe entirely — for deployments (e.g. older Docmost releases) where `POST /api/version` never responds.
+- **macOS release builds**: CI now attaches `darwin-amd64` and `darwin-arm64` tar.gz archives (binary + `.env.example` + systemd example unit) to every release.
+- Docs: both READMEs document the `deploy/zabbix/` Zabbix 7.0 template (base items, LLD rules, naming/units/tags, import, prototype-cascade caveat) and the darwin release artifacts; the environment-variable tables are now identical across languages.
+
 ## [0.2.5] - 2026-12-20
 
 ### Added

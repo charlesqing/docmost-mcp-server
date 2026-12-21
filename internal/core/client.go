@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charlesqing/docmost-mcp-server/internal/config"
@@ -67,6 +68,7 @@ type Client struct {
 	config        config.Config
 	token         string
 	versionProbe  ProbeResult
+	probeMu       sync.Mutex
 	writeChecked  bool
 	currentUserID string
 	timeoutMs     int64
@@ -122,8 +124,11 @@ func (c *Client) fetchWithTimeout(ctx context.Context, urlStr string, req *http.
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
+			// The caller's context expired before the per-request client
+			// timeout (e.g. the 5s startup-probe budget), so quoting
+			// timeoutMs here would report a deadline that never applied.
 			return nil, apperrors.NewDocmostError(fmt.Sprintf(
-				"Docmost API request timed out after %dms (%s)", timeoutMs, label))
+				"Docmost API request canceled by caller context deadline (%s)", label))
 		}
 		return nil, err
 	}
@@ -343,7 +348,20 @@ func (c *Client) AssertMutable() error {
 }
 
 // ProbeVersion resolves the Docmost server version once per client.
+// The result (including a failure) is cached; concurrent callers serialize
+// on probeMu so the startup goroutine and live tool calls never race and
+// never fire duplicate probes.
 func (c *Client) ProbeVersion(ctx context.Context) ProbeResult {
+	c.probeMu.Lock()
+	defer c.probeMu.Unlock()
+	return c.probeLocked(ctx)
+}
+
+// probeLocked carries the actual probe work and must be called with
+// probeMu held. The network round trip therefore also holds the lock —
+// worst case one API call (or the 5s startup budget) before other
+// probe waiters proceed. Nothing on this call path re-enters probeMu.
+func (c *Client) probeLocked(ctx context.Context) ProbeResult {
 	if c.versionProbe.Probed {
 		return c.versionProbe
 	}
@@ -402,17 +420,21 @@ func (c *Client) SessionInfo(ctx context.Context) map[string]any {
 }
 
 // AssertWritable checks the read-only switch and the minimum write version.
+// The fast path and writeChecked are guarded by the same probeMu as the
+// version cache — the background startup goroutine writes it concurrently.
 func (c *Client) AssertWritable(ctx context.Context) (string, error) {
 	if err := c.AssertMutable(); err != nil {
 		return "", err
 	}
+	c.probeMu.Lock()
+	defer c.probeMu.Unlock()
 	if c.writeChecked {
 		if c.versionProbe.Probed {
 			return c.versionProbe.Version, nil
 		}
 		return "", nil
 	}
-	probe := c.ProbeVersion(ctx)
+	probe := c.probeLocked(ctx)
 	c.writeChecked = true
 	if probe.Version != "" && util.CompareSemver(probe.Version, MinWriteVersion) < 0 {
 		return "", apperrors.NewVersionError(

@@ -18,7 +18,7 @@ Safety features borrowed from [docmost-mcp-remote](https://github.com/bbik52/doc
 
 ## Install
 
-**Prebuilt binaries** are attached to each [GitHub release](https://github.com/charlesqing/docmost-mcp-server/releases) as `docmost-mcp-server-vX.Y.Z-linux-amd64.tar.gz` / `-arm64.tar.gz` (binary + `.env.example` + an example systemd unit):
+**Prebuilt binaries** are attached to each [GitHub release](https://github.com/charlesqing/docmost-mcp-server/releases) as `docmost-mcp-server-vX.Y.Z-linux-amd64.tar.gz` / `-arm64.tar.gz` (binary + `.env.example` + an example systemd unit), with macOS builds `docmost-mcp-server-vX.Y.Z-darwin-amd64.tar.gz` / `-arm64.tar.gz` starting from v0.2.6:
 
 ```bash
 tar xzf docmost-mcp-server-v0.2.0-linux-amd64.tar.gz
@@ -151,6 +151,7 @@ The binary loads a dotenv file at startup — `.env` in the working directory by
 | `DOCMOST_DETECT_MARKDOWN_LOSS` | no | Add `markdown_loses` to `get_page` when Markdown drops tables/callouts/mentions/colours. Default `true`. |
 | `DOCMOST_BUSY_WINDOW_MS` | no | Refuse a full replace if someone else saved within this window. Default `60000`; `0` disables. |
 | `DOCMOST_API_TIMEOUT_MS` | no | Deadline for each Docmost API call. Default `30000` (uploads/exports use 120000 regardless); minimum `1000`. |
+| `DOCMOST_PROBE_OFF` | no | `true` skips the background startup probe (`POST /api/version`, budget = `DOCMOST_API_TIMEOUT_MS`, default 30s) for deployments where that endpoint hangs or is slow — some Docmost versions take ~5s to answer it even with valid credentials. Default `false`. |
 | `DOCMOST_HTTP_METRICS_OFF` | no | `true` disables the unauthenticated `/metrics` endpoint (Prometheus text: tool calls, durations, request counts). Default `false` — metrics on. |
 
 Email/password is preferred. The JWT is cached under `~/.docmost-mcp-server/session.json` and refreshed on 401. MFA accounts cannot complete login here — use `DOCMOST_AUTH_TOKEN` instead.
@@ -182,7 +183,7 @@ DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
 
 Sessions are **stateful**: every client session gets its own Docmost client (JWT cache and version probe), a server-generated `mcp-session-id` response header, and is reclaimed after 30 minutes idle. Send `DELETE /mcp` with that header to end a session explicitly. `GET /healthz` is unauthenticated and returns `{"status":"ok","sessions":N}` for liveness probes.
 
-`GET /metrics` serves a dependency-free Prometheus text exposition: `docmost_mcp_tool_calls_total{tool,status}`, `docmost_mcp_tool_duration_seconds{tool}` (+ `_avg` gauge), `docmost_mcp_http_requests_total{path,status}` and `docmost_mcp_http_duration_seconds_avg{path}` — scrape it straight into Prometheus/Zabbix. It honours the Host allowlist like `/healthz`, exposes no tokens or page content, and unknown paths collapse to an `/other` label so scanner noise cannot grow the series. Disable with `DOCMOST_HTTP_METRICS_OFF=true`. The binary also runs a best-effort startup probe against Docmost (logged to stderr, never fatal) so misconfigured URLs or credentials surface immediately at boot.
+`GET /metrics` serves a dependency-free Prometheus text exposition: `docmost_mcp_tool_calls_total{tool,status}`, `docmost_mcp_tool_duration_seconds{tool}` (+ `_avg` gauge), `docmost_mcp_http_requests_total{path,status}` and `docmost_mcp_http_duration_seconds_avg{path}` — scrape it straight into Prometheus/Zabbix (a ready-made Zabbix 7.0 template ships in [deploy/zabbix](deploy/zabbix/zbx-template-docmost-mcp-server.yaml), see [Zabbix template](#zabbix-template)). It honours the Host allowlist like `/healthz`, exposes no tokens or page content, and unknown paths collapse to an `/other` label so scanner noise cannot grow the series. Disable with `DOCMOST_HTTP_METRICS_OFF=true`. The binary also runs a best-effort startup probe against Docmost in the background (logged to stderr, never fatal, never delays listening) so misconfigured URLs or credentials surface at boot; skip it with `DOCMOST_PROBE_OFF=true`.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -216,6 +217,10 @@ MCP_BASE_URL=http://mcp.example.com:3001 node scripts/http-e2e.mjs
 `deploy/docmost-mcp-server.service` is an example systemd unit: it loads `/opt/docmost-mcp/.env`, runs the Go binary at `/opt/docmost-mcp/docmost-mcp-server`, and restarts on failure. Copy a cross-compiled binary there, then `systemctl daemon-reload && systemctl enable --now docmost-mcp-server`.
 
 The unit ships **lightly hardened** (no more root-by-default): a dedicated `docmost-mcp` user, `NoNewPrivileges=true`, `UMask=0077`, and `StateDirectory=docmost-mcp` (`/var/lib/docmost-mcp`, service-user-owned) holding the session cache via `DOCMOST_SESSION_PATH`. Create the user once with `useradd --system --home /opt/docmost-mcp --shell /usr/sbin/nologin docmost-mcp` and make `.env` 0600 owned by it. Namespace directives (`ProtectSystem=strict` / `ProtectHome` / `PrivateTmp`) are deliberately omitted: they made `export_page`/`export_space`/`upload_attachment` unusable under systemd (read-only rootfs, private tmp). The dedicated non-root user is the real security boundary — add the directives back only if you do not need local export/upload. `.env.example` mirrors the live configuration with credentials replaced by placeholders; never commit a real token — rotate it if that happens.
+
+### Zabbix template
+
+`deploy/zabbix/zbx-template-docmost-mcp-server.yaml` is an importable Zabbix 7.0 template ("Docmost MCP Server by HTTP") that turns `/metrics` into ready-made monitoring. It ships 3 base items (`Healthz` with availability triggers, `Metrics raw`, and a dependent `Metrics JSON` Prometheus-to-JSON master item) plus 5 LLD rules that discover per-path HTTP request-rate/latency/5xx items and per-tool call-rate/error/busy/latency items. Item naming follows `Docmost MCP: <name>`, units mirror the exposition (`!r/s` for rates, raw seconds stored with `units: ms` for latency), template tags are `class: application` / `target: docmost-mcp` (set the `app` tag at host level), and the port is controlled by the `{$DOCMOST.METRICS.PORT}` macro (default `3001`). Link the template to a host whose Agent/IP interface points at the machine running docmost-mcp-server — the Zabbix server or proxy must reach the port directly. Import via the UI (Data collection → Templates → Import) or the API (`configuration.import`, file content as `source`). Changing a discovery-rule prototype's preprocessing does not cascade to already-created items: delete the discovered items (or the rule's discovered entities) and let LLD recreate them.
 
 ## Cursor
 

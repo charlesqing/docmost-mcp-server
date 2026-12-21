@@ -18,7 +18,7 @@
 
 ## 安装
 
-每次 [GitHub release](https://github.com/charlesqing/docmost-mcp-server/releases) 都附带预编译二进制 `docmost-mcp-server-vX.Y.Z-linux-amd64.tar.gz` / `-arm64.tar.gz`（含二进制 + `.env.example` + systemd 示例 unit）：
+每次 [GitHub release](https://github.com/charlesqing/docmost-mcp-server/releases) 都附带预编译二进制 `docmost-mcp-server-vX.Y.Z-linux-amd64.tar.gz` / `-arm64.tar.gz`（含二进制 + `.env.example` + systemd 示例 unit），自 v0.2.6 起新增 macOS 构建 `docmost-mcp-server-vX.Y.Z-darwin-amd64.tar.gz` / `-arm64.tar.gz`：
 
 ```bash
 tar xzf docmost-mcp-server-v0.2.0-linux-amd64.tar.gz
@@ -151,6 +151,8 @@ Section 的工作方式：
 | `DOCMOST_DETECT_MARKDOWN_LOSS` | 否 | 当 Markdown 丢失表格/callout/提及/颜色时为 `get_page` 附加 `markdown_loses`。默认 `true`。 |
 | `DOCMOST_BUSY_WINDOW_MS` | 否 | 他人在此窗口内保存过则拒绝整页替换。默认 `60000`；`0` 关闭。 |
 | `DOCMOST_API_TIMEOUT_MS` | 否 | 单次 Docmost API 调用的超时。默认 `30000`（上传/导出固定 120000）；最小 `1000`。 |
+| `DOCMOST_PROBE_OFF` | 否 | `true` 跳过后台启动探针（`POST /api/version`，预算 = `DOCMOST_API_TIMEOUT_MS`，默认 30 秒）。适用于该端点挂起或响应缓慢的部署（部分 Docmost 版本即使凭据有效也需约 5 秒才响应）。默认 `false`。 |
+| `DOCMOST_HTTP_METRICS_OFF` | 否 | `true` 关闭免认证的 `/metrics` 端点（Prometheus 文本：工具调用、耗时、请求数）。默认 `false`——指标开启。 |
 
 优先使用邮箱/密码登录。JWT 缓存在 `~/.docmost-mcp-server/session.json`，401 时自动刷新。MFA 账号无法在此完成登录——请改用 `DOCMOST_AUTH_TOKEN`。
 
@@ -181,7 +183,7 @@ DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
 
 会话是**有状态**的：每个客户端会话拥有自己的 Docmost 客户端（JWT 缓存与版本探测）、服务器生成的 `mcp-session-id` 响应头，空闲 30 分钟后回收。发送带该头的 `DELETE /mcp` 可显式结束会话。`GET /healthz` 免认证，返回 `{"status":"ok","sessions":N}` 供存活探测。
 
-`GET /metrics` 提供零依赖的 Prometheus 文本指标：`docmost_mcp_tool_calls_total{tool,status}`、`docmost_mcp_tool_duration_seconds{tool}`（含 `_avg` gauge）、`docmost_mcp_http_requests_total{path,status}` 与 `docmost_mcp_http_duration_seconds_avg{path}`——可直接接入 Prometheus/Zabbix 抓取。它与 `/healthz` 一样受 Host 白名单约束，不暴露任何 token 或页面内容，未知路径折叠为 `/other` 标签以防扫描噪音撑爆序列。用 `DOCMOST_HTTP_METRICS_OFF=true` 可关闭。二进制启动时还会对 Docmost 做一次 best-effort 探测（只输出到 stderr，绝不阻塞/致命），URL 或凭据配错会在启动瞬间暴露。
+`GET /metrics` 提供零依赖的 Prometheus 文本指标：`docmost_mcp_tool_calls_total{tool,status}`、`docmost_mcp_tool_duration_seconds{tool}`（含 `_avg` gauge）、`docmost_mcp_http_requests_total{path,status}` 与 `docmost_mcp_http_duration_seconds_avg{path}`——可直接接入 Prometheus/Zabbix 抓取（仓库附带开箱即用的 Zabbix 7.0 模板 [deploy/zabbix](deploy/zabbix/zbx-template-docmost-mcp-server.yaml)，见 [Zabbix 模板](#zabbix-模板)）。它与 `/healthz` 一样受 Host 白名单约束，不暴露任何 token 或页面内容，未知路径折叠为 `/other` 标签以防扫描噪音撑爆序列。用 `DOCMOST_HTTP_METRICS_OFF=true` 可关闭。二进制启动时还会在后台对 Docmost 做一次 best-effort 探测（只输出到 stderr，绝不致命、绝不延迟监听），URL 或凭据配错会在启动瞬间暴露；用 `DOCMOST_PROBE_OFF=true` 可跳过。
 
 | 变量 | 默认值 | 用途 |
 |---|---|---|
@@ -215,6 +217,10 @@ MCP_BASE_URL=http://mcp.example.com:3001 node scripts/http-e2e.mjs
 `deploy/docmost-mcp-server.service` 是 systemd 示例 unit：加载 `/opt/docmost-mcp/.env`，运行位于 `/opt/docmost-mcp/docmost-mcp-server` 的 Go 二进制，失败自动重启。把交叉编译的二进制拷贝过去，然后 `systemctl daemon-reload && systemctl enable --now docmost-mcp-server`。
 
 该 unit **轻量加固**（不再是默认 root）：专用 `docmost-mcp` 用户、`NoNewPrivileges=true`、`UMask=0077`，以及 `StateDirectory=docmost-mcp`（`/var/lib/docmost-mcp`，归服务用户所有），通过 `DOCMOST_SESSION_PATH` 存放会话缓存。先创建用户：`useradd --system --home /opt/docmost-mcp --shell /usr/sbin/nologin docmost-mcp`，并让 `.env`（0600）归其所有。**有意省略** namespace 指令（`ProtectSystem=strict` / `ProtectHome` / `PrivateTmp`）：它们会导致 `export_page`/`export_space`/`upload_attachment` 在 systemd 下不可用（只读根文件系统、私有 tmp）。专用非 root 用户才是真正的安全边界——仅当你不需要本地导出/上传时再把指令加回去。`.env.example` 与线上配置一致、凭据替换为占位符；切勿提交真实 token——一旦发生立即轮换。
+
+### Zabbix 模板
+
+`deploy/zabbix/zbx-template-docmost-mcp-server.yaml` 是可导入的 Zabbix 7.0 模板（"Docmost MCP Server by HTTP"），把 `/metrics` 变成开箱即用的监控。内置 3 个基础项（带可用性触发器的 `Healthz`、`Metrics raw`，以及 Prometheus-to-JSON 依赖项 `Metrics JSON` 作为 LLD 主项），外加 5 条 LLD 规则，自动发现按路径的 HTTP 请求速率/延迟/5xx 指标与按工具的调用速率/错误/忙碌/延迟指标。监控项命名遵循 `Docmost MCP: <名称>`，单位与指标体系一致（速率用 `!r/s`，延迟存原始秒数、以 `units: ms` 展示毫秒），模板标签为 `class: application` / `target: docmost-mcp`（`app` 标签在主机级设置），端口由 `{$DOCMOST.METRICS.PORT}` 宏控制（默认 `3001`）。把模板链接到 Agent/IP 接口指向 docmost-mcp-server 所在机器的主机——Zabbix server 或 proxy 必须能直连该端口。通过界面导入（数据采集 → 模板 → 导入）或 API 导入（`configuration.import`，文件内容作为 `source`）。修改发现规则原型的预处理不会级联到已创建的监控项：需删除已发现项（或规则发现的实体）让 LLD 重建。
 
 ## Cursor
 

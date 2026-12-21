@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/charlesqing/docmost-mcp-server/internal/config"
 	apperrors "github.com/charlesqing/docmost-mcp-server/internal/errors"
@@ -574,4 +576,62 @@ func TestAPITimeoutInvalid(t *testing.T) {
 		}
 	}()
 	_ = APITimeoutMs()
+}
+
+// TestProbeVersionCallerContextDeadline covers a Docmost that hangs on
+// POST /api/version (seen on some releases where the route never responds).
+// The 5s startup-probe budget must surface as a caller-context error, not
+// the misleading "timed out after 30000ms" client-timeout text.
+func TestProbeVersionCallerContextDeadline(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(2 * time.Second) // hang well past the probe budget
+		writeJSON(w, 200, `{"currentVersion":"0.99.0"}`)
+	}))
+	defer srv.Close()
+
+	c := NewClient(cfgFor(srv.URL))
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	res := c.ProbeVersion(ctx)
+	if res.Error == "" {
+		t.Fatal("expected probe error")
+	}
+	if strings.Contains(res.Error, "30000ms") {
+		t.Errorf("error quotes client timeout although the caller deadline fired first: %v", res.Error)
+	}
+	if !strings.Contains(res.Error, "caller context deadline") {
+		t.Errorf("error = %v", res.Error)
+	}
+	// The failed probe is cached: a later call must not retry the hung server.
+	if res2 := c.ProbeVersion(context.Background()); res2.Error != res.Error {
+		t.Errorf("cached result changed: %v vs %v", res2.Error, res.Error)
+	}
+}
+
+// TestProbeVersionConcurrentSingleProbe ensures the mutex-guarded cache
+// fires exactly one probe even when the async startup goroutine races
+// against live tool calls.
+func TestProbeVersionConcurrentSingleProbe(t *testing.T) {
+	var calls int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&calls, 1)
+		writeJSON(w, 200, `{"currentVersion":"0.98.1"}`)
+	}))
+	defer srv.Close()
+
+	c := NewClient(cfgFor(srv.URL))
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if p := c.ProbeVersion(context.Background()); p.Version != "0.98.1" {
+				t.Errorf("version = %q err = %q", p.Version, p.Error)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := atomic.LoadInt64(&calls); got != 1 {
+		t.Errorf("probe fired %d times, want 1", got)
+	}
 }

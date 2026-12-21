@@ -72,6 +72,7 @@ type Config struct {
 	AuthToken   string
 	SessionPath string
 	ReadOnly    bool
+	ProbesOff   bool // DOCMOST_PROBE_OFF=true skips the background startup probe
 	Toolsets    []string // empty = every tool
 	Transport   TransportName
 	HTTP        HTTPConfig
@@ -299,6 +300,7 @@ func Load() Config {
 		AuthToken:   authToken,
 		SessionPath: sessionPath,
 		ReadOnly:    parseFlag("DOCMOST_READ_ONLY", os.Getenv("DOCMOST_READ_ONLY"), boolPtr(false)),
+		ProbesOff:   parseFlag("DOCMOST_PROBE_OFF", os.Getenv("DOCMOST_PROBE_OFF"), boolPtr(false)),
 		Toolsets:    toolsets(),
 		Transport:   mode,
 		Safety:      safetyConfig(),
