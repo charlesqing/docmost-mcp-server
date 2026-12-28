@@ -131,10 +131,17 @@ async function hostCheck(host, expectedStatus, name) {
         headers: { host, authorization: `Bearer ${token}` },
       },
       (res) => {
+        // GET /mcp opens a server-to-client SSE stream that stays open until
+        // the client disconnects; resolve on response headers, not on 'end'.
         res.resume();
-        res.on("end", () => resolve(res.statusCode));
+        resolve(res.statusCode);
+        req.destroy();
       },
     );
+    req.setTimeout(5000, () => {
+      req.destroy();
+      resolve(0);
+    });
     req.on("error", () => resolve(0));
     req.end();
   });
@@ -162,7 +169,7 @@ async function main() {
   check("POST without session is rejected", noSession.status === 400, `http=${noSession.status}`);
 
   await hostCheck("evil.example", 403, "unknown Host header is rejected");
-  await hostCheck(targetHost(), 400, "allowed Host header reaches MCP route");
+  await hostCheck(targetHost(), 200, "allowed Host header reaches MCP route");
 
   let session;
   let pageId;
