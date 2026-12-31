@@ -20,35 +20,44 @@ func guardCfg(token string, hosts ...string) config.HTTPConfig {
 	return config.HTTPConfig{Token: token, AllowedHosts: hosts, Path: "/mcp"}
 }
 
+// testPool is an account-less pool: the default client serves every token.
+func testPool() *core.Pool { return core.NewPool(config.Config{}) }
+
+// authOK reports whether authenticate accepts the request.
+func authOK(r *http.Request, httpCfg config.HTTPConfig) bool {
+	_, ok := authenticate(r, httpCfg, testPool())
+	return ok
+}
+
 func TestAuthorized(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
 
 	r.Header.Set("Authorization", "Bearer secret")
-	if !authorized(r, guardCfg("secret")) {
+	if !authOK(r, guardCfg("secret")) {
 		t.Error("valid token rejected")
 	}
 	r.Header.Set("Authorization", "Bearer wrong")
-	if authorized(r, guardCfg("secret")) {
+	if authOK(r, guardCfg("secret")) {
 		t.Error("wrong token accepted")
 	}
-	if authorized(r, guardCfg("secret")) {
+	if authOK(httptest.NewRequest(http.MethodPost, "/mcp", nil), guardCfg("secret")) {
 		t.Error("missing token accepted")
 	}
 	r.Header.Set("Authorization", "bearer secret") // case-insensitive scheme
-	if !authorized(r, guardCfg("secret")) {
+	if !authOK(r, guardCfg("secret")) {
 		t.Error("lowercase scheme rejected")
 	}
 	r.Header.Set("Authorization", "Basic c2VjcmV0")
-	if authorized(r, guardCfg("secret")) {
+	if authOK(r, guardCfg("secret")) {
 		t.Error("non-bearer scheme accepted")
 	}
 	// No token configured: open.
-	if !authorized(httptest.NewRequest(http.MethodPost, "/mcp", nil), guardCfg("")) {
+	if !authOK(httptest.NewRequest(http.MethodPost, "/mcp", nil), guardCfg("")) {
 		t.Error("empty token should allow all")
 	}
 	// Prefix tokens must not match.
 	r.Header.Set("Authorization", "Bearer secret-extra")
-	if authorized(r, guardCfg("secret")) {
+	if authOK(r, guardCfg("secret")) {
 		t.Error("token prefix accepted")
 	}
 }
@@ -87,7 +96,7 @@ func TestHostAllowed(t *testing.T) {
 
 func TestGuardWritesJSONRPCError(t *testing.T) {
 	cfg := guardCfg("secret")
-	handler := guard(http.NotFoundHandler(), cfg)
+	handler := guard(http.NotFoundHandler(), cfg, testPool())
 
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
@@ -106,7 +115,7 @@ func TestGuardWritesJSONRPCError(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/mcp", nil)
 	req.Host = "evil.com"
 	req.Header.Set("Authorization", "Bearer secret")
-	guard(http.NotFoundHandler(), guardCfg("secret", "wiki.example.com")).ServeHTTP(rr, req)
+	guard(http.NotFoundHandler(), guardCfg("secret", "wiki.example.com"), testPool()).ServeHTTP(rr, req)
 	if rr.Code != http.StatusForbidden {
 		t.Errorf("status = %d, want 403", rr.Code)
 	}
@@ -144,7 +153,7 @@ func serveMCP(t *testing.T, httpCfg config.HTTPConfig) *httptest.Server {
 		opts = append(opts, server.WithSessionIdleTTL(time.Duration(httpCfg.SessionTTLms)*time.Millisecond))
 	}
 	gate := newSessionGate(httpCfg)
-	handler := guard(gate.middleware(server.NewStreamableHTTPServer(s, opts...)), httpCfg)
+	handler := guard(gate.middleware(server.NewStreamableHTTPServer(s, opts...)), httpCfg, testPool())
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if !hostAllowed(r, httpCfg) {
@@ -419,5 +428,94 @@ func TestSessionIdleTTLExpires(t *testing.T) {
 		map[string]string{"Mcp-Session-Id": sid})
 	if resp.StatusCode != 404 {
 		t.Errorf("expired session status = %d, want 404", resp.StatusCode)
+	}
+}
+
+// ---------- multi-account: gateway token → account client ----------
+
+func multiAccountPool(t *testing.T) (*core.Pool, *core.Client, *core.Client) {
+	t.Helper()
+	base := config.Config{
+		BaseURL:     "http://localhost:1",
+		AuthToken:   "tok",
+		SessionPath: filepath.Join(t.TempDir(), "session.json"),
+		Safety:      config.DefaultSafetyConfig,
+		HTTP:        config.DefaultHTTPConfig,
+		Transport:   config.TransportStdio,
+		Accounts: []config.Account{
+			{Name: "alice", Token: "tok-a", Email: "a@x.com", Password: "pa"},
+			{Name: "bob", Token: "tok-b", AuthToken: "jwt-b"},
+		},
+	}
+	p := core.NewPool(base)
+	all := p.All()
+	return p, all[1].Client, all[2].Client
+}
+
+func TestAuthenticateSelectsAccountClient(t *testing.T) {
+	p, alice, bob := multiAccountPool(t)
+	cfg := guardCfg("main")
+
+	mkReq := func(tok string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		r.Header.Set("Authorization", "Bearer "+tok)
+		return r
+	}
+
+	if c, ok := authenticate(mkReq("main"), cfg, p); !ok || c != p.Default() {
+		t.Error("main token did not select the default client")
+	}
+	if c, ok := authenticate(mkReq("tok-a"), cfg, p); !ok || c != alice {
+		t.Error("tok-a did not select alice's client")
+	}
+	if c, ok := authenticate(mkReq("tok-b"), cfg, p); !ok || c != bob {
+		t.Error("tok-b did not select bob's client")
+	}
+	if _, ok := authenticate(mkReq("tok-c"), cfg, p); ok {
+		t.Error("unknown account token accepted")
+	}
+	if _, ok := authenticate(mkReq("main "), cfg, p); ok {
+		t.Error("whitespace-suffixed token accepted")
+	}
+	// Open mode with no tokens at all still maps to the default client.
+	open := testPool()
+	if c, ok := authenticate(httptest.NewRequest(http.MethodPost, "/mcp", nil), guardCfg(""), open); !ok || c != open.Default() {
+		t.Error("open mode did not select the default client")
+	}
+}
+
+func TestGuardAttachesAccountClientToContext(t *testing.T) {
+	p, alice, _ := multiAccountPool(t)
+	cfg := guardCfg("main")
+
+	var seen *core.Client
+	handler := guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, ok := core.ClientFromContext(r.Context())
+		if !ok {
+			t.Error("guard did not attach a client to the request context")
+			return
+		}
+		seen = c
+	}), cfg, p)
+
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	req.Header.Set("Authorization", "Bearer tok-a")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	if seen != alice {
+		t.Error("guard attached the wrong client for tok-a")
+	}
+}
+
+func TestGuardRejectsUnknownAccountToken(t *testing.T) {
+	p, _, _ := multiAccountPool(t)
+	cfg := guardCfg("main")
+	handler := guard(http.NotFoundHandler(), cfg, p)
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	req.Header.Set("Authorization", "Bearer tok-x")
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401 for unknown account token", rr.Code)
 	}
 }

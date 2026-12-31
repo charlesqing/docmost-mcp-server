@@ -17,7 +17,7 @@ func registerSearchTools(s *server.MCPServer, client *core.Client) {
 			pStr("space_id", "UUID or slug"),
 			pInt("limit"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "query"); err != nil {
 				return nil, err
 			}
@@ -49,7 +49,7 @@ func registerSearchTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithBoolean("include_pages", mcp.Description("Include page titles. Default true")),
 			pInt("limit"), pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "query"); err != nil {
 				return nil, err
 			}
@@ -110,7 +110,7 @@ func registerWorkspaceTools(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("get_current_user", desc("Get the authenticated user and workspace context, detected Docmost version, and whether this session is read-only."),
 			pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			me, err := client.RequestJSON(ctx, "/users/me", map[string]any{})
 			if err != nil {
 				return nil, err
@@ -151,7 +151,7 @@ func registerWorkspaceTools(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("get_workspace_info", desc("Get workspace details and the plan's enabled features (entitlements)."),
 			pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			info, err := client.RequestJSON(ctx, "/workspace/info", map[string]any{})
 			if err != nil {
 				return nil, err
@@ -187,7 +187,7 @@ func registerWorkspaceTools(s *server.MCPServer, client *core.Client) {
 			pStr("query", "Optional member search text"),
 			pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			payload := must(client.RequestJSON(ctx, "/workspace/members", map[string]any{
 				"limit":  float64(intOr(args, "limit", 50)),
 				"cursor": nilIfEmptyStr(argString(args, "cursor")),

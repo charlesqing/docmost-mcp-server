@@ -17,7 +17,7 @@ func registerCommentTools(s *server.MCPServer, client *core.Client) {
 			pID("page_id", "UUID or slugId"),
 			pInt("limit"), pCursor(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "page_id"); err != nil {
 				return nil, err
 			}
@@ -49,7 +49,7 @@ func registerCommentTools(s *server.MCPServer, client *core.Client) {
 			pStrReq("markdown", "Comment body as Markdown"),
 			mcp.WithString("parent_comment_id", mcp.Description("Reply to this comment")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "page_id", "markdown"); err != nil {
 				return nil, err
 			}
@@ -78,7 +78,7 @@ func registerCommentTools(s *server.MCPServer, client *core.Client) {
 			pID("comment_id", "Comment UUID"),
 			pStrReq("markdown", "Comment body as Markdown"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "comment_id", "markdown"); err != nil {
 				return nil, err
 			}
@@ -97,7 +97,7 @@ func registerCommentTools(s *server.MCPServer, client *core.Client) {
 			pID("comment_id", "Comment UUID"),
 			mcp.WithBoolean("resolved", mcp.Required(), mcp.Description("True to resolve, false to reopen")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "comment_id", "resolved"); err != nil {
 				return nil, err
 			}
@@ -112,7 +112,7 @@ func registerCommentTools(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("delete_comment", desc("Delete a comment. Owners can delete their own; space admins can delete any comment."),
 			pID("comment_id", "Comment UUID"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "comment_id"); err != nil {
 				return nil, err
 			}

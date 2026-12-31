@@ -45,12 +45,12 @@ func packageVersion() string {
 }
 
 // RunStdio serves MCP over stdin/stdout until the connection closes.
-func RunStdio(cfg config.Config, client *core.Client) error {
-	s := NewMCPServer(cfg, client)
+func RunStdio(cfg config.Config, pool *core.Pool) error {
+	s := NewMCPServer(cfg, pool.Default())
 	return server.ServeStdio(s)
 }
 
-func newHTTPMux(httpCfg config.HTTPConfig, mcpHandler http.Handler, gate *sessionGateState) http.Handler {
+func newHTTPMux(httpCfg config.HTTPConfig, mcpHandler http.Handler, gate *sessionGateState, pool *core.Pool) http.Handler {
 	mux := http.NewServeMux()
 	// Liveness probe skips auth (for load balancers) but honours the Host
 	// allowlist, like the TS server.
@@ -65,7 +65,7 @@ func newHTTPMux(httpCfg config.HTTPConfig, mcpHandler http.Handler, gate *sessio
 	})
 	// Auth runs before the session gate: an unauthenticated request must not
 	// be able to free gate slots via DELETE or probe the 503 state.
-	mux.Handle(httpCfg.Path, guard(gate.middleware(mcpHandler), httpCfg))
+	mux.Handle(httpCfg.Path, guard(gate.middleware(mcpHandler), httpCfg, pool))
 	// /metrics: Prometheus text exposition, off by default via
 	// DOCMOST_HTTP_METRICS_OFF=true. Host allowlist applies like /healthz;
 	// the payload exposes tool names and traffic stats only, never tokens.
@@ -94,9 +94,12 @@ func newHTTPMux(httpCfg config.HTTPConfig, mcpHandler http.Handler, gate *sessio
 
 // RunHTTP serves MCP over Streamable HTTP with Bearer auth, host allowlist,
 // 4 MiB body cap, idle-session TTL and an unauthenticated healthz probe.
-func RunHTTP(cfg config.Config, client *core.Client) error {
+// Each request's gateway Bearer token selects the Docmost account client
+// (DOCMOST_ACCOUNTS); that client travels in the request context and every
+// tool resolves it at call time.
+func RunHTTP(cfg config.Config, pool *core.Pool) error {
 	httpCfg := cfg.HTTP
-	s := NewMCPServer(cfg, client)
+	s := NewMCPServer(cfg, pool.Default())
 	opts := []server.StreamableHTTPOption{
 		server.WithStateful(true),
 		server.WithMaxRequestBodyBytes(4 * 1024 * 1024),
@@ -115,7 +118,7 @@ func RunHTTP(cfg config.Config, client *core.Client) error {
 	}
 	mcpHandler := server.NewStreamableHTTPServer(s, opts...)
 	gate := newSessionGate(httpCfg)
-	handler := newHTTPMux(httpCfg, mcpHandler, gate)
+	handler := newHTTPMux(httpCfg, mcpHandler, gate, pool)
 
 	addr := net.JoinHostPort(httpCfg.Host, fmt.Sprintf("%d", httpCfg.Port))
 	log.Printf("[docmost-mcp-server] Streamable HTTP listening on http://%s:%d%s", httpCfg.Host, httpCfg.Port, httpCfg.Path)
@@ -233,20 +236,23 @@ func (r *capRecorder) Flush() {
 }
 
 // guard adds constant-time Bearer auth and a Host allowlist in front of MCP.
-func guard(next http.Handler, httpCfg config.HTTPConfig) http.Handler {
+// A valid token also selects the account client for this request, stored in
+// the request context for tool handlers.
+func guard(next http.Handler, httpCfg config.HTTPConfig, pool *core.Pool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !hostAllowed(r, httpCfg) {
 			writeJSONRPCError(w, http.StatusForbidden, -32000, "Forbidden Host header")
 			return
 		}
-		if !authorized(r, httpCfg) {
+		client, ok := authenticate(r, httpCfg, pool)
+		if !ok {
 			w.Header().Set("content-type", "application/json")
 			w.Header().Set("www-authenticate", `Bearer realm="docmost-mcp-server"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			fmt.Fprint(w, `{"jsonrpc":"2.0","error":{"code":-32001,"message":"Unauthorized"},"id":null}`)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(core.WithClient(r.Context(), client)))
 	})
 }
 
@@ -256,20 +262,30 @@ func writeJSONRPCError(w http.ResponseWriter, status, code int, message string) 
 	fmt.Fprintf(w, `{"jsonrpc":"2.0","error":{"code":%d,"message":%q},"id":null}`, code, message)
 }
 
-// authorized performs a constant-time token comparison; an absent or
-// malformed header is always rejected.
-func authorized(r *http.Request, httpCfg config.HTTPConfig) bool {
-	if httpCfg.Token == "" {
-		return true
-	}
+// authenticate performs a constant-time token comparison against the default
+// token and every configured account token; an absent or malformed header is
+// always rejected. It returns the client whose credentials this request runs
+// under. With no tokens configured (loopback dev mode) everything maps to
+// the default client.
+func authenticate(r *http.Request, httpCfg config.HTTPConfig, pool *core.Pool) (*core.Client, bool) {
 	m := bearerRe.FindStringSubmatch(r.Header.Get("Authorization"))
-	if m == nil {
-		return false
+	provided := ""
+	if m != nil {
+		provided = m[1]
 	}
-	provided := []byte(m[1])
-	expected := []byte(httpCfg.Token)
-	return len(provided) == len(expected) &&
-		subtle.ConstantTimeCompare(provided, expected) == 1
+	if httpCfg.Token != "" &&
+		len(provided) == len(httpCfg.Token) &&
+		subtle.ConstantTimeCompare([]byte(provided), []byte(httpCfg.Token)) == 1 {
+		return pool.Default(), true
+	}
+	if client, ok := pool.ByToken(provided); ok {
+		return client, true
+	}
+	// Open mode: no default token and no accounts configured.
+	if httpCfg.Token == "" && pool.Count() == 0 {
+		return pool.Default(), true
+	}
+	return nil, false
 }
 
 func hostAllowed(r *http.Request, httpCfg config.HTTPConfig) bool {

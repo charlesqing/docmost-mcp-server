@@ -37,14 +37,13 @@ func run() (err error) {
 		fmt.Fprintf(os.Stderr, "[docmost-mcp-server] loaded environment from %s\n", path)
 	}
 	cfg := config.Load()
-	client := core.NewClient(cfg)
-	// Best-effort startup probe: validates backend reachability and
-	// credentials early. It runs in the background so the transport starts
-	// listening immediately — a slow or unresponsive Docmost /api/version
-	// endpoint must not delay every restart by the probe budget. The result
-	// is cached in the client (ProbeVersion is lazy + mutex-guarded), so
-	// this also primes the session. Failure only warns; DOCMOST_PROBE_OFF
-	// skips the probe entirely.
+	pool := core.NewPool(cfg)
+	// Best-effort startup probe per account: validates backend reachability
+	// and credentials early. Probes run in the background so the transport
+	// starts listening immediately — a slow or unresponsive Docmost
+	// /api/version endpoint must not delay every restart by the probe
+	// budget. Results are cached per client (ProbeVersion is lazy +
+	// mutex-guarded). Failure only warns; DOCMOST_PROBE_OFF skips probing.
 	if cfg.ProbesOff {
 		fmt.Fprintln(os.Stderr, "[docmost-mcp-server] startup probe disabled (DOCMOST_PROBE_OFF=true)")
 	} else {
@@ -53,20 +52,22 @@ func run() (err error) {
 		// ~5s to answer even with a valid token, so a 5s budget failed on
 		// every boot. The probe runs in the background, so a large budget
 		// costs nothing — the transport listens immediately regardless.
-		go func() {
-			pctx, pcancel := context.WithTimeout(context.Background(),
-				time.Duration(core.APITimeoutMs())*time.Millisecond)
-			defer pcancel()
-			probe := client.ProbeVersion(pctx)
-			if probe.Error != "" {
-				fmt.Fprintf(os.Stderr, "[docmost-mcp-server] startup probe failed (continuing anyway): %s\n", probe.Error)
-			} else {
-				fmt.Fprintf(os.Stderr, "[docmost-mcp-server] startup probe ok: Docmost reachable, version %s\n", probe.Version)
-			}
-		}()
+		for _, nc := range pool.All() {
+			go func(name string, client *core.Client) {
+				pctx, pcancel := context.WithTimeout(context.Background(),
+					time.Duration(core.APITimeoutMs())*time.Millisecond)
+				defer pcancel()
+				probe := client.ProbeVersion(pctx)
+				if probe.Error != "" {
+					fmt.Fprintf(os.Stderr, "[docmost-mcp-server] startup probe failed for account %q (continuing anyway): %s\n", name, probe.Error)
+				} else {
+					fmt.Fprintf(os.Stderr, "[docmost-mcp-server] startup probe ok for account %q: Docmost reachable, version %s\n", name, probe.Version)
+				}
+			}(nc.Name, nc.Client)
+		}
 	}
 	if cfg.Transport == "http" {
-		return transport.RunHTTP(cfg, client)
+		return transport.RunHTTP(cfg, pool)
 	}
-	return transport.RunStdio(cfg, client)
+	return transport.RunStdio(cfg, pool)
 }

@@ -53,7 +53,7 @@ func registerFavoriteTools(s *server.MCPServer, client *core.Client) {
 			pFavoriteType(),
 			pInt("limit"), pCursor(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "type"); err != nil {
 				return nil, err
 			}
@@ -73,7 +73,7 @@ func registerFavoriteTools(s *server.MCPServer, client *core.Client) {
 			pFavoriteType(),
 			pID("id", "Page UUID or slugId, space UUID or slug, or template UUID"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "type", "id"); err != nil {
 				return nil, err
 			}
@@ -92,7 +92,7 @@ func registerFavoriteTools(s *server.MCPServer, client *core.Client) {
 			pFavoriteType(),
 			pID("id", "Page UUID or slugId, space UUID or slug, or template UUID"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "type", "id"); err != nil {
 				return nil, err
 			}

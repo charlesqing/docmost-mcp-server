@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/charlesqing/docmost-mcp-server/internal/config"
+	"github.com/charlesqing/docmost-mcp-server/internal/core"
 )
 
 // TestMetricsEndpointOnByDefault checks that /metrics serves the Prometheus
@@ -16,7 +17,7 @@ func TestMetricsEndpointOnByDefault(t *testing.T) {
 	httpCfg := guardCfg("")
 	mcpHandler := http.NotFoundHandler()
 	gate := newSessionGate(httpCfg)
-	srv := httptest.NewServer(newHTTPMux(httpCfg, mcpHandler, gate))
+	srv := httptest.NewServer(newHTTPMux(httpCfg, mcpHandler, gate, core.NewPool(config.Config{})))
 	t.Cleanup(srv.Close)
 
 	resp, err := http.Get(srv.URL + "/metrics")
@@ -55,7 +56,7 @@ func TestMetricsEndpointOnByDefault(t *testing.T) {
 // scrape can read the mean without dividing sum/count in the monitoring system.
 func TestMetricsEndpointExposesAvgGauges(t *testing.T) {
 	httpCfg := guardCfg("")
-	srv := httptest.NewServer(newHTTPMux(httpCfg, http.NotFoundHandler(), newSessionGate(httpCfg)))
+	srv := httptest.NewServer(newHTTPMux(httpCfg, http.NotFoundHandler(), newSessionGate(httpCfg), core.NewPool(config.Config{})))
 	t.Cleanup(srv.Close)
 
 	// Drive real traffic through the mux so an HTTP observation exists.
@@ -83,7 +84,7 @@ func TestMetricsEndpointExposesAvgGauges(t *testing.T) {
 func TestMetricsEndpointCanBeDisabled(t *testing.T) {
 	httpCfg := guardCfg("")
 	httpCfg.MetricsOff = true
-	srv := httptest.NewServer(newHTTPMux(httpCfg, http.NotFoundHandler(), newSessionGate(httpCfg)))
+	srv := httptest.NewServer(newHTTPMux(httpCfg, http.NotFoundHandler(), newSessionGate(httpCfg), core.NewPool(config.Config{})))
 	t.Cleanup(srv.Close)
 
 	resp, err := http.Get(srv.URL + "/metrics")
@@ -99,7 +100,7 @@ func TestMetricsEndpointCanBeDisabled(t *testing.T) {
 // TestMetricsHonoursHostAllowlist checks the 403 path mirrors /healthz.
 func TestMetricsHonoursHostAllowlist(t *testing.T) {
 	httpCfg := guardCfg("", "allowed.example.com")
-	srv := httptest.NewServer(newHTTPMux(httpCfg, http.NotFoundHandler(), newSessionGate(httpCfg)))
+	srv := httptest.NewServer(newHTTPMux(httpCfg, http.NotFoundHandler(), newSessionGate(httpCfg), core.NewPool(config.Config{})))
 	t.Cleanup(srv.Close)
 
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/metrics", nil)
@@ -117,7 +118,7 @@ func TestMetricsHonoursHostAllowlist(t *testing.T) {
 // TestUnknownRoutesCollapseToOther ensures scanner noise cannot grow metrics.
 func TestUnknownRoutesCollapseToOther(t *testing.T) {
 	httpCfg := config.DefaultHTTPConfig
-	srv := httptest.NewServer(newHTTPMux(httpCfg, http.NotFoundHandler(), newSessionGate(httpCfg)))
+	srv := httptest.NewServer(newHTTPMux(httpCfg, http.NotFoundHandler(), newSessionGate(httpCfg), core.NewPool(config.Config{})))
 	t.Cleanup(srv.Close)
 
 	for i := 0; i < 3; i++ {

@@ -47,8 +47,10 @@ func applyHints(tool mcp.Tool, kind Kind) mcp.Tool {
 // wrap builds a handler: write/destructive tools check the read-only gate,
 // results are serialised like TS textResult, errors become isError results.
 // Every invocation is recorded into metrics.Default regardless of transport.
+// The account client is resolved per request from the transport-selected
+// context (HTTP multi-account); stdio falls back to the registered client.
 func wrap(client *core.Client, kind Kind, toolName string,
-	fn func(ctx context.Context, args map[string]any) (any, error)) server.ToolHandlerFunc {
+	fn func(ctx context.Context, client *core.Client, args map[string]any) (any, error)) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (result *mcp.CallToolResult, err error) {
 		start := time.Now()
 		status := "ok"
@@ -67,14 +69,18 @@ func wrap(client *core.Client, kind Kind, toolName string,
 				}
 			}
 		}()
+		resolved, ok := core.ClientFromContext(ctx)
+		if !ok {
+			resolved = client
+		}
 		args := req.GetArguments()
 		if kind != KindRead {
-			if err := client.AssertMutable(); err != nil {
+			if err := resolved.AssertMutable(); err != nil {
 				status = "error"
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 		}
-		result0, err := fn(ctx, args)
+		result0, err := fn(ctx, resolved, args)
 		if err != nil {
 			status = "error"
 			return mcp.NewToolResultError(err.Error()), nil
@@ -84,7 +90,7 @@ func wrap(client *core.Client, kind Kind, toolName string,
 }
 
 func addTool(s *server.MCPServer, client *core.Client, kind Kind, tool mcp.Tool,
-	fn func(ctx context.Context, args map[string]any) (any, error)) {
+	fn func(ctx context.Context, client *core.Client, args map[string]any) (any, error)) {
 	s.AddTool(applyHints(tool, kind), wrap(client, kind, tool.Name, fn))
 }
 

@@ -17,7 +17,7 @@ func registerAttachmentTools(s *server.MCPServer, client *core.Client) {
 			pID("page_id", "UUID or slugId"),
 			pStrReq("file_path", "Absolute local path"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "page_id", "file_path"); err != nil {
 				return nil, err
 			}
@@ -32,7 +32,7 @@ func registerAttachmentTools(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("get_attachment_info", desc("Get metadata for an uploaded attachment."),
 			pID("attachment_id", "Attachment UUID"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "attachment_id"); err != nil {
 				return nil, err
 			}
@@ -48,7 +48,7 @@ func registerLabelTools(s *server.MCPServer, client *core.Client) {
 			pID("page_id", "UUID or slugId"),
 			pInt("limit"), pCursor(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "page_id"); err != nil {
 				return nil, err
 			}
@@ -70,7 +70,7 @@ func registerLabelTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithArray("names", mcp.Required(), mcp.Description("Label names (1-25)"),
 				mcp.Items(map[string]any{"type": "string", "minLength": 1})),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "page_id", "names"); err != nil {
 				return nil, err
 			}
@@ -99,7 +99,7 @@ func registerLabelTools(s *server.MCPServer, client *core.Client) {
 			pID("page_id", "UUID or slugId"),
 			pID("label_id", "Label UUID"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "page_id", "label_id"); err != nil {
 				return nil, err
 			}
@@ -124,7 +124,7 @@ func registerMemberTools(s *server.MCPServer, client *core.Client) {
 			pID("space_id", "UUID or slug"),
 			pInt("limit"), pCursor(), pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
@@ -149,7 +149,7 @@ func registerMemberTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithArray("user_ids", mcp.Description("User UUIDs"), mcp.Items(map[string]any{"type": "string"})),
 			mcp.WithArray("group_ids", mcp.Description("Group UUIDs"), mcp.Items(map[string]any{"type": "string"})),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id", "role"); err != nil {
 				return nil, err
 			}
@@ -176,7 +176,7 @@ func registerMemberTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithString("user_id", mcp.Description("User UUID")),
 			mcp.WithString("group_id", mcp.Description("Group UUID")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
@@ -208,7 +208,7 @@ func registerMemberTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithString("user_id", mcp.Description("User UUID")),
 			mcp.WithString("group_id", mcp.Description("Group UUID")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id", "role"); err != nil {
 				return nil, err
 			}

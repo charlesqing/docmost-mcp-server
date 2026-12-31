@@ -164,3 +164,83 @@ func TestLoadBusyWindow(t *testing.T) {
 	setEnv(t, map[string]string{"DOCMOST_BUSY_WINDOW_MS": "-5"})
 	wantPanic(t, func() { Load() }, "Invalid DOCMOST_BUSY_WINDOW_MS")
 }
+
+// ---------- DOCMOST_ACCOUNTS (multi-account, HTTP gateway) ----------
+
+func httpEnv() map[string]string {
+	env := baseEnv()
+	env["DOCMOST_TRANSPORT"] = "http"
+	env["DOCMOST_HTTP_TOKEN"] = "main-token"
+	return env
+}
+
+func TestLoadAccounts(t *testing.T) {
+	env := httpEnv()
+	env["DOCMOST_ACCOUNTS"] = `[{"name":"alice","token":"tok-a","email":"a@x.com","password":"pa"},
+		{"token":"tok-b","auth_token":"jwt-b"},{"token":"tok-c","auth_token":"jwt-c","session_path":"/tmp/c.json"}]`
+	setEnv(t, env)
+	cfg := load(t)
+	if len(cfg.Accounts) != 3 {
+		t.Fatalf("Accounts = %d, want 3", len(cfg.Accounts))
+	}
+	a := cfg.Accounts[0]
+	if a.Name != "alice" || a.Token != "tok-a" || a.Email != "a@x.com" || a.Password != "pa" {
+		t.Errorf("account[0] = %+v", a)
+	}
+	b := cfg.Accounts[1]
+	if b.Name != "account2" || b.Token != "tok-b" || b.AuthToken != "jwt-b" {
+		t.Errorf("account[1] default name / authToken: %+v", b)
+	}
+	if cfg.Accounts[2].SessionPath != "/tmp/c.json" {
+		t.Errorf("session_path override lost: %+v", cfg.Accounts[2])
+	}
+}
+
+func TestLoadAccountsAuthKeyVariants(t *testing.T) {
+	env := httpEnv()
+	env["DOCMOST_ACCOUNTS"] = `[{"token":"tok-a","authToken":"jwt"}]`
+	setEnv(t, env)
+	cfg := load(t)
+	if len(cfg.Accounts) != 1 || cfg.Accounts[0].AuthToken != "jwt" {
+		t.Errorf("authToken camelCase not accepted: %+v", cfg.Accounts)
+	}
+}
+
+func TestLoadAccountsPanic(t *testing.T) {
+	cases := []struct {
+		name     string
+		accounts string
+		needle   string
+	}{
+		{"invalid json", `{`, "Invalid DOCMOST_ACCOUNTS"},
+		{"empty array", `[]`, "non-empty"},
+		{"missing token", `[{"email":"a@x.com","password":"p"}]`, `missing "token"`},
+		{"missing creds", `[{"token":"t1"}]`, "email+password or auth_token"},
+		{"dup token", `[{"token":"t1","auth_token":"j"},{"token":"t1","auth_token":"j"}]`, "duplicate token"},
+		{"dup name", `[{"token":"t1","name":"x","auth_token":"j"},{"token":"t2","name":"x","auth_token":"j"}]`, "duplicate name"},
+		{"collides with main token", `[{"token":"main-token","auth_token":"j"}]`, "collides with DOCMOST_HTTP_TOKEN"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := httpEnv()
+			env["DOCMOST_ACCOUNTS"] = tc.accounts
+			setEnv(t, env)
+			wantPanic(t, func() { Load() }, tc.needle)
+		})
+	}
+}
+
+func TestLoadAccountsRequiresHTTPTransport(t *testing.T) {
+	env := baseEnv() // stdio
+	env["DOCMOST_ACCOUNTS"] = `[{"token":"t","auth_token":"j"}]`
+	setEnv(t, env)
+	wantPanic(t, func() { Load() }, "DOCMOST_TRANSPORT=http")
+}
+
+func TestLoadAccountsRequiresMainToken(t *testing.T) {
+	env := httpEnv()
+	env["DOCMOST_HTTP_TOKEN"] = ""
+	env["DOCMOST_ACCOUNTS"] = `[{"token":"t","auth_token":"j"}]`
+	setEnv(t, env)
+	wantPanic(t, func() { Load() }, "DOCMOST_HTTP_TOKEN")
+}

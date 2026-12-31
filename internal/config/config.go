@@ -3,6 +3,8 @@
 package config
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -64,6 +66,19 @@ var DefaultSafetyConfig = SafetyConfig{
 	BusyWindowMs:       60_000,
 }
 
+// Account is one extra Docmost identity exposed through its own gateway
+// Bearer token (DOCMOST_ACCOUNTS, HTTP transport only). Requests carrying
+// this token act as this account; the page creator/actor is Docmost's own
+// authenticated user for those credentials.
+type Account struct {
+	Name        string
+	Token       string // gateway Bearer token presented by the MCP client
+	Email       string
+	Password    string
+	AuthToken   string
+	SessionPath string
+}
+
 // Config is the fully resolved runtime configuration.
 type Config struct {
 	BaseURL     string
@@ -74,6 +89,7 @@ type Config struct {
 	ReadOnly    bool
 	ProbesOff   bool // DOCMOST_PROBE_OFF=true skips the background startup probe
 	Toolsets    []string // empty = every tool
+	Accounts    []Account // HTTP only: extra token→account mappings
 	Transport   TransportName
 	HTTP        HTTPConfig
 	Safety      SafetyConfig
@@ -267,6 +283,68 @@ func orDefault(v, d string) string {
 
 func boolPtr(b bool) *bool { return &b }
 
+// accounts parses DOCMOST_ACCOUNTS: a JSON array of extra identities, each
+// with its own gateway Bearer token and Docmost credentials. Keys are
+// lower-case; "auth_token"/"authToken" and "session_path"/"sessionPath" are
+// both accepted.
+//
+//	[{"name":"alice","token":"gw-alice","email":"a@x.com","password":"..."},
+//	 {"name":"bob","token":"gw-bob","auth_token":"<docmost JWT>"}]
+func accounts() []Account {
+	raw := optional("DOCMOST_ACCOUNTS")
+	if raw == "" {
+		return nil
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+		panic(apperrors.NewConfigError("Invalid DOCMOST_ACCOUNTS JSON: %v", err))
+	}
+	if len(entries) == 0 {
+		panic(apperrors.NewConfigError("DOCMOST_ACCOUNTS must be a non-empty JSON array"))
+	}
+	pick := func(m map[string]any, keys ...string) string {
+		for _, k := range keys {
+			if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+		return ""
+	}
+	seenToken := map[string]bool{}
+	seenName := map[string]bool{}
+	out := make([]Account, 0, len(entries))
+	for i, m := range entries {
+		acc := Account{
+			Name:        pick(m, "name"),
+			Token:       pick(m, "token"),
+			Email:       pick(m, "email"),
+			Password:    pick(m, "password"),
+			AuthToken:   pick(m, "auth_token", "authToken"),
+			SessionPath: pick(m, "session_path", "sessionPath"),
+		}
+		if acc.Token == "" {
+			panic(apperrors.NewConfigError("DOCMOST_ACCOUNTS[%d]: missing \"token\"", i))
+		}
+		if acc.AuthToken == "" && (acc.Email == "" || acc.Password == "") {
+			panic(apperrors.NewConfigError(
+				"DOCMOST_ACCOUNTS[%d] (%s): set email+password or auth_token", i, acc.Token))
+		}
+		if acc.Name == "" {
+			acc.Name = fmt.Sprintf("account%d", i+1)
+		}
+		if seenToken[acc.Token] {
+			panic(apperrors.NewConfigError("DOCMOST_ACCOUNTS[%d]: duplicate token", i))
+		}
+		if seenName[acc.Name] {
+			panic(apperrors.NewConfigError("DOCMOST_ACCOUNTS[%d]: duplicate name %q", i, acc.Name))
+		}
+		seenToken[acc.Token] = true
+		seenName[acc.Name] = true
+		out = append(out, acc)
+	}
+	return out
+}
+
 // Load resolves the environment into a Config. It panics with *ConfigError on
 // invalid input; main recovers and prints the message (matching the TS main().
 // catch behaviour).
@@ -309,6 +387,26 @@ func Load() Config {
 		cfg.HTTP = httpConfig()
 	} else {
 		cfg.HTTP = DefaultHTTPConfig
+	}
+	// Extra identities are an HTTP-gateway feature: selection happens by the
+	// gateway Bearer token on each request, which stdio cannot express.
+	if raw := optional("DOCMOST_ACCOUNTS"); raw != "" {
+		if mode != TransportHTTP {
+			panic(apperrors.NewConfigError(
+				"DOCMOST_ACCOUNTS requires DOCMOST_TRANSPORT=http"))
+		}
+		if cfg.HTTP.Token == "" {
+			panic(apperrors.NewConfigError(
+				"DOCMOST_ACCOUNTS requires DOCMOST_HTTP_TOKEN: without a default token there is no per-request account selection"))
+		}
+		accs := accounts()
+		for _, acc := range accs {
+			if acc.Token == cfg.HTTP.Token {
+				panic(apperrors.NewConfigError(
+					"DOCMOST_ACCOUNTS token collides with DOCMOST_HTTP_TOKEN"))
+			}
+		}
+		cfg.Accounts = accs
 	}
 	return cfg
 }

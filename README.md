@@ -146,6 +146,7 @@ The binary loads a dotenv file at startup — `.env` in the working directory by
 | `DOCMOST_READ_ONLY` | no | `true` / `1` / `yes` / `on` — mutating tools return an error; they stay listed. A typo fails at startup. |
 | `DOCMOST_TOOLSETS` | no | Comma list of tool groups to expose: `pages`, `spaces`, `comments`, `search`, `workspace`, `attachments`, `labels`, `members`, `favorites`, `admin`. Unset means all tools. An unknown name stops startup. |
 | `DOCMOST_TRANSPORT` | no | `stdio` (default) or `http` (Streamable HTTP). Aliases: `streamable-http`, `streamable_http`. |
+| `DOCMOST_ACCOUNTS` | no | HTTP transport only. JSON array of extra Docmost identities, each reachable through its own gateway Bearer token — see [Multiple Docmost accounts](#multiple-docmost-accounts). |
 | `DOCMOST_UNTRUSTED_WRAP` | no | Wrap page bodies, comments and search snippets in `<docmost-untrusted-content>` to mark them as data. Default `true`. |
 | `DOCMOST_VERIFY_WRITES` | no | Re-read after a body write to confirm it persisted (catches `COLLAB_DISABLE_REDIS`). Default `true`. |
 | `DOCMOST_DETECT_MARKDOWN_LOSS` | no | Add `markdown_loses` to `get_page` when Markdown drops tables/callouts/mentions/colours. Default `true`. |
@@ -190,7 +191,8 @@ Sessions are **stateful**: every client session gets its own Docmost client (JWT
 | `DOCMOST_HTTP_HOST` | `127.0.0.1` | Bind address. Loopback by default. |
 | `DOCMOST_HTTP_PORT` | `3001` | TCP port. |
 | `DOCMOST_HTTP_PATH` | `/mcp` | MCP endpoint path (a leading `/` is added if missing). |
-| `DOCMOST_HTTP_TOKEN` | unset | If set, every request needs `Authorization: Bearer <token>`. Compared in constant time. |
+| `DOCMOST_HTTP_TOKEN` | unset | If set, every request needs `Authorization: Bearer <token>`. Compared in constant time. Selects the **default** account; account tokens from `DOCMOST_ACCOUNTS` are also accepted and select their own identity. |
+| `DOCMOST_ACCOUNTS` | unset | JSON array of extra Docmost identities. Requires `DOCMOST_HTTP_TOKEN` to be set. See [Multiple Docmost accounts](#multiple-docmost-accounts). |
 | `DOCMOST_HTTP_ALLOWED_HOSTS` | unset | Comma-separated Host-header allowlist for DNS rebinding protection. |
 | `DOCMOST_HTTP_JSON_RESPONSE` | `false` | Reply with plain JSON instead of an SSE stream. |
 | `DOCMOST_HTTP_MAX_SESSIONS` | `50` | Concurrent session limit; new handshakes get `503` when full. |
@@ -200,6 +202,32 @@ Sessions are **stateful**: every client session gets its own Docmost client (JWT
 Requests are capped at 4 MiB. Invalid JSON gets `400`, unknown session ids get `404`, wrong methods get `405`. Start with `DOCMOST_HTTP_TOKEN` **before** changing `DOCMOST_HTTP_HOST` to a non-loopback address — anyone who can reach the port would otherwise inherit the configured Docmost account. A warning is logged when the endpoint is exposed without a token. Session-cap checks reserve a slot before the async handshake, so concurrent `initialize` calls cannot overrun `maxSessions`.
 
 The Host allowlist checks the `Host` header of **clients calling the MCP endpoint**, not the MCP → Docmost API calls and not the client's source IP. Write the host from the client's MCP URL into it (e.g. `mcp.example.com` for `http://mcp.example.com:3001/mcp`); Docmost's own address is irrelevant here. It is a DNS-rebinding helper, not authentication — the Bearer token is the actual gate. Bearer scheme matching is case-insensitive. For non-loopback deployments, use a dedicated Docmost account and put TLS in front of the endpoint.
+
+### Multiple Docmost accounts
+
+One server instance can front **several Docmost identities**: each extra account gets its own gateway Bearer token, and the MCP client picks the identity per connection by presenting that token. Docmost takes the page creator/actor from the authenticated user of whichever credentials the server used — so pages created under account B's token are authored by B, not by the default account. This is the practical workaround for "act on behalf of another Docmost user" (upstream has no admin impersonation).
+
+```bash
+DOCMOST_URL=http://127.0.0.1:3000 \
+DOCMOST_EMAIL=admin@example.com DOCMOST_PASSWORD=secret \
+DOCMOST_HTTP_TOKEN=gw-main-token \
+DOCMOST_ACCOUNTS='[
+  {"name":"alice","token":"gw-alice-token","email":"alice@example.com","password":"her-secret"},
+  {"name":"bot","token":"gw-bot-token","auth_token":"<authToken cookie from bot session>"}
+]' \
+DOCMOST_TRANSPORT=http ./docmost-mcp-server
+```
+
+Rules and behaviour:
+
+- `token` (gateway Bearer token) is required per account and must differ from `DOCMOST_HTTP_TOKEN` and from every other account token; startup fails otherwise. Credentials per account: `email`+`password` or `auth_token` (alias `authToken`).
+- Each account runs a fully isolated client: its own Docmost login session, version-probe cache, busy-window and write-verification state. Without an explicit `session_path` (alias `sessionPath`), the session cache lands at `session-<name>.json` next to the default path, so accounts never clobber each other's cached JWT.
+- Startup probes every account in the background (per-account log lines); a failing probe only warns, as with the default account.
+- Every request re-selects the account by its `Authorization: Bearer` token (constant-time compared). Keep one token per MCP client connection — a session established with one token keeps acting as that account as long as requests carry the same token. Unknown tokens get `401`.
+- Security boundary: whoever holds a gateway token acts as that account with no further checks. Issue one long random token per identity and distribute them like credentials; `.env` stays 0600.
+- `/metrics` aggregates tool calls across accounts (no account label) — token usage is not attributable from metrics.
+
+`DOCMOST_ACCOUNTS` requires `DOCMOST_TRANSPORT=http` and `DOCMOST_HTTP_TOKEN` to be set; stdio serves the single default account.
 
 ### Live HTTP probe
 

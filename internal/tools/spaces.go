@@ -24,7 +24,7 @@ func registerSpaceTools(s *server.MCPServer, client *core.Client) {
 			pInt("limit"), pCursor(),
 			mcp.WithBoolean("include_archived", mcp.Description("Include archived spaces")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			result := util.AsItems(must(client.RequestJSON(ctx, "/spaces", map[string]any{
 				"limit":  float64(intOr(args, "limit", 100)),
 				"cursor": nilIfEmptyStr(argString(args, "cursor")),
@@ -50,7 +50,7 @@ func registerSpaceTools(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("get_space", desc("Get details for a space, including the current user's membership."),
 			pID("space_id", "UUID or slug"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
@@ -71,7 +71,7 @@ func registerSpaceTools(s *server.MCPServer, client *core.Client) {
 			pStr("slug", "Space slug (2-100 chars)"),
 			pStr("description", "Space description"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "name"); err != nil {
 				return nil, err
 			}
@@ -98,7 +98,7 @@ func registerSpaceTools(s *server.MCPServer, client *core.Client) {
 			pStr("slug", "Space slug (2-100 chars)"),
 			pStr("description", "Space description"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
@@ -126,7 +126,7 @@ func registerSpaceTools(s *server.MCPServer, client *core.Client) {
 			pID("space_id", "UUID or slug"),
 			mcp.WithBoolean("confirm", mcp.Required(), mcp.Description("Must be true")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
@@ -150,7 +150,7 @@ func registerSpaceTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithBoolean("include_attachments", mcp.Description("Include attachment files in the zip")),
 			mcp.WithString("output_path", mcp.Description("Absolute output path inside the working or temp directory")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
@@ -187,7 +187,7 @@ func registerSpaceTools(s *server.MCPServer, client *core.Client) {
 			pIntOpt("min_chars", "Flag pages whose body is shorter than this (needs body fetch; default 0 = off)"),
 			pIntOpt("max_pages", "Max pages to scan (default 200)"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
@@ -333,7 +333,7 @@ func registerAdminExtras(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("archive_space", desc("Archive a space (hides it from the default list_spaces). Reversible with unarchive_space."),
 			pID("space_id", "UUID or slug"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
@@ -351,7 +351,7 @@ func registerAdminExtras(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("unarchive_space", desc("Restore an archived space."),
 			pID("space_id", "UUID or slug"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
@@ -369,7 +369,7 @@ func registerAdminExtras(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("restore_space", desc("Restore a space from trash (Docmost v0.98.1+). Requires workspace admin. Trashed spaces cannot be resolved by slug, so pass the space UUID."),
 			pID("space_id", "Space UUID"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
@@ -387,7 +387,7 @@ func registerAdminExtras(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("list_trashed_spaces", desc("List spaces in trash (Docmost v0.98.1+). Requires workspace admin."),
 			pInt("limit"), pCursor(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			result := util.AsItems(must(client.RequestJSON(ctx, "/spaces/trash", map[string]any{
 				"limit":  float64(intOr(args, "limit", 50)),
 				"cursor": nilIfEmptyStr(argString(args, "cursor")),
@@ -404,7 +404,7 @@ func registerAdminExtras(s *server.MCPServer, client *core.Client) {
 			pID("space_id", "UUID or slug"),
 			pID("page_id", "Page UUID or slugId"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id", "page_id"); err != nil {
 				return nil, err
 			}
@@ -439,7 +439,7 @@ func registerAdminExtras(s *server.MCPServer, client *core.Client) {
 	addTool(s, client, KindRead,
 		mcp.NewTool("get_my_profile", desc("Get the current user's profile and preferences (locale, timezone, edit mode, notifications)."),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			me, err := client.RequestJSON(ctx, "/users/me", map[string]any{})
 			if err != nil {
 				return nil, err
@@ -465,7 +465,7 @@ func registerAdminExtras(s *server.MCPServer, client *core.Client) {
 			mcp.WithBoolean("full_page_width", mcp.Description("Use full page width")),
 			mcp.WithBoolean("editor_toolbar", mcp.Description("Show the editor toolbar")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			body := util.Json{}
 			if name, ok := argOptString(args, "name"); ok {
 				body["name"] = name
@@ -502,7 +502,7 @@ func registerAdminExtras(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("get_my_recent_pages", desc("Pages recently visited/created by the current user."),
 			pInt("limit"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			me, err := client.RequestJSON(ctx, "/users/me", map[string]any{})
 			if err != nil {
 				return nil, err

@@ -146,6 +146,7 @@ Section 的工作方式：
 | `DOCMOST_READ_ONLY` | 否 | `true` / `1` / `yes` / `on` — 变更类工具返回错误；工具仍在列表中。拼写错误会在启动时失败。 |
 | `DOCMOST_TOOLSETS` | 否 | 逗号分隔的工具组：`pages`、`spaces`、`comments`、`search`、`workspace`、`attachments`、`labels`、`members`、`favorites`、`admin`。不设则暴露全部工具。未知名称会阻止启动。 |
 | `DOCMOST_TRANSPORT` | 否 | `stdio`（默认）或 `http`（Streamable HTTP）。别名：`streamable-http`、`streamable_http`。 |
+| `DOCMOST_ACCOUNTS` | 否 | 仅 HTTP 传输。JSON 数组，配置额外的 Docmost 身份，每个身份通过独立的网关 Bearer token 访问——见[多 Docmost 账号](#多-docmost-账号)。 |
 | `DOCMOST_UNTRUSTED_WRAP` | 否 | 将页面正文、评论和搜索摘要包裹在 `<docmost-untrusted-content>` 中标记为数据。默认 `true`。 |
 | `DOCMOST_VERIFY_WRITES` | 否 | 正文写入后重读以确认落盘（捕获 `COLLAB_DISABLE_REDIS`）。默认 `true`。 |
 | `DOCMOST_DETECT_MARKDOWN_LOSS` | 否 | 当 Markdown 丢失表格/callout/提及/颜色时为 `get_page` 附加 `markdown_loses`。默认 `true`。 |
@@ -190,7 +191,8 @@ DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
 | `DOCMOST_HTTP_HOST` | `127.0.0.1` | 绑定地址。默认回环。 |
 | `DOCMOST_HTTP_PORT` | `3001` | TCP 端口。 |
 | `DOCMOST_HTTP_PATH` | `/mcp` | MCP 端点路径（缺前导 `/` 会自动补上）。 |
-| `DOCMOST_HTTP_TOKEN` | 未设置 | 设置后每个请求都需 `Authorization: Bearer <token>`。恒定时间比较。 |
+| `DOCMOST_HTTP_TOKEN` | 未设置 | 设置后每个请求都需 `Authorization: Bearer <token>`。恒定时间比较。该 token 对应**默认**账号；`DOCMOST_ACCOUNTS` 中的账号 token 同样被接受并选择对应身份。 |
+| `DOCMOST_ACCOUNTS` | 未设置 | JSON 数组，配置额外的 Docmost 身份。要求 `DOCMOST_HTTP_TOKEN` 已设置。见[多 Docmost 账号](#多-docmost-账号)。 |
 | `DOCMOST_HTTP_ALLOWED_HOSTS` | 未设置 | 逗号分隔的 Host 头白名单，用于 DNS 重绑定防护。 |
 | `DOCMOST_HTTP_JSON_RESPONSE` | `false` | 以普通 JSON 而非 SSE 流响应。 |
 | `DOCMOST_HTTP_MAX_SESSIONS` | `50` | 并发会话上限；满员时新握手返回 `503`。 |
@@ -200,6 +202,32 @@ DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=a-long-random-secret \
 请求体上限 4 MiB。非法 JSON 返回 `400`，未知会话 id 返回 `404`，错误方法返回 `405`。在把 `DOCMOST_HTTP_HOST` 改为非回环地址**之前**先设置 `DOCMOST_HTTP_TOKEN`——否则任何能访问该端口的人都会继承所配置的 Docmost 账号。无 token 暴露端点时会记录警告。会话上限检查在异步握手前预留名额，并发 `initialize` 不会突破 `maxSessions`。
 
 Host 白名单检查的是**调用 MCP 端点的客户端**的 `Host` 头，不涉及 MCP → Docmost 的 API 调用，也不看客户端源 IP。把客户端 MCP URL 中的主机名写进去（如 `http://mcp.example.com:3001/mcp` 就填 `mcp.example.com`）；Docmost 自身地址与此无关。它是 DNS 重绑定的辅助手段，不是认证——真正的门禁是 Bearer token。Bearer scheme 匹配不区分大小写。非回环部署请使用专用 Docmost 账号，并在端点前部署 TLS。
+
+### 多 Docmost 账号
+
+一个服务实例可以前置**多个 Docmost 身份**：每个额外账号拥有独立的网关 Bearer token，MCP 客户端通过出示对应 token 选择身份。Docmost 从服务端实际使用的凭据对应的认证用户取页面 creator/操作者——所以用账号 B 的 token 创建的页面，归属就是 B，而不是默认账号。这是「以其他 Docmost 用户身份操作」的实用解法（上游没有 admin impersonation 功能）。
+
+```bash
+DOCMOST_URL=http://127.0.0.1:3000 \
+DOCMOST_EMAIL=admin@example.com DOCMOST_PASSWORD=secret \
+DOCMOST_HTTP_TOKEN=gw-main-token \
+DOCMOST_ACCOUNTS='[
+  {"name":"alice","token":"gw-alice-token","email":"alice@example.com","password":"her-secret"},
+  {"name":"bot","token":"gw-bot-token","auth_token":"<bot 会话的 authToken cookie>"}
+]' \
+DOCMOST_TRANSPORT=http ./docmost-mcp-server
+```
+
+规则与行为：
+
+- 每个账号必须提供 `token`（网关 Bearer token），且不得与 `DOCMOST_HTTP_TOKEN` 或其他账号 token 重复，否则启动失败。账号凭据：`email`+`password` 或 `auth_token`（别名 `authToken`）。
+- 每个账号运行完全隔离的客户端：独立的 Docmost 登录会话、版本探针缓存、busy-window 与写校验状态。未指定 `session_path`（别名 `sessionPath`）时，会话缓存落在默认路径旁的 `session-<name>.json`，各账号互不覆盖。
+- 启动时对每个账号做后台探针（逐账号日志行）；探针失败只告警，与默认账号一致。
+- 每个请求按其 `Authorization: Bearer` token 重新选择账号（恒定时间比较）。每个 MCP 客户端连接固定用一个 token——会话建立后只要请求携带相同 token，就一直以该账号身份执行。未知 token 返回 `401`。
+- 安全边界：持有网关 token 的人即可以对应账号身份执行全部操作，无二次校验。每个身份发一个长随机 token，并按凭据等级保管；`.env` 保持 0600。
+- `/metrics` 汇总所有账号的工具调用（无账号标签）——无法从指标区分 token 使用者。
+
+`DOCMOST_ACCOUNTS` 要求 `DOCMOST_TRANSPORT=http` 且 `DOCMOST_HTTP_TOKEN` 已设置；stdio 只服务单一默认账号。
 
 ### HTTP 真机探测
 

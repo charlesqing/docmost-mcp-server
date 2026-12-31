@@ -50,7 +50,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithBoolean("verified_only", mcp.Description("Only verified pages (Docmost v0.98.1+)")),
 			pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "query"); err != nil {
 				return nil, err
 			}
@@ -132,7 +132,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithNumber("max_chars", mcp.Description("Max characters to return")),
 			mcp.WithNumber("offset", mcp.Description("Start position")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "page_id"); err != nil {
 				return nil, err
 			}
@@ -245,7 +245,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithString("icon", mcp.Description("Page icon, usually an emoji")),
 			pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if _, err := client.AssertWritable(ctx); err != nil {
 				return nil, err
 			}
@@ -310,7 +310,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithBoolean("dry_run", mcp.Description("Preview only; do not write")),
 			pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "page_id"); err != nil {
 				return nil, err
 			}
@@ -379,7 +379,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithString("expected_updated_at", mcp.Description("updatedAt from get_page; refused if the page changed since")),
 			mcp.WithBoolean("dry_run", mcp.Description("Preview the resulting Markdown without writing")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "page_id"); err != nil {
 				return nil, err
 			}
@@ -399,7 +399,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithString("view", mcp.Description("recent (default) or tree for sidebar-root pages"), mcp.Enum("recent", "tree")),
 			pInt("limit"), pCursor(), pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
@@ -433,7 +433,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithString("space_id", mcp.Description("UUID or slug")),
 			pInt("limit"), pCursor(), pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			pageID, hasPage := argOptString(args, "page_id")
 			spaceID, hasSpace := argOptString(args, "space_id")
 			if !hasPage && !hasSpace {
@@ -466,7 +466,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("duplicate_page", desc("Duplicate a page and its accessible sub-pages within the same space."),
 			pID("page_id", "UUID or slugId"), pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			id, err := requirePage(ctx, client, args)
 			if err != nil {
 				return nil, err
@@ -484,7 +484,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithString("space_id", mcp.Required(), mcp.Description("Destination space")),
 			pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			id, err := requirePage(ctx, client, args)
 			if err != nil {
 				return nil, err
@@ -508,7 +508,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithString("position", mcp.Description("first, last, or an explicit fractional index")),
 			mcp.WithString("after_page_id", mcp.Description("Place after this sibling (UUID or slugId)")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			pageIDValue, err := client.ResolvePageID(ctx, argString(args, "page_id"))
 			if err != nil {
 				return nil, err
@@ -548,7 +548,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			pID("page_id", "UUID or slugId"),
 			mcp.WithString("space_id", mcp.Required(), mcp.Description("Destination space")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			id, err := client.ResolvePageID(ctx, argString(args, "page_id"))
 			if err != nil {
 				return nil, err
@@ -565,7 +565,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			pID("page_id", "UUID or slugId"),
 			mcp.WithBoolean("permanently", mcp.Description("Delete forever instead of trashing")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			pageIDValue, err := client.ResolvePageID(ctx, argString(args, "page_id"))
 			if err != nil {
 				return nil, err
@@ -583,7 +583,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("restore_page", desc("Restore a soft-deleted page from trash."),
 			pID("page_id", "UUID or slugId"), pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			id, err := requirePage(ctx, client, args)
 			if err != nil {
 				return nil, err
@@ -599,7 +599,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("list_trash", desc("List soft-deleted pages in a space."),
 			pID("space_id", "UUID or slug"), pInt("limit"), pCursor(), pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
@@ -621,7 +621,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("get_page_history", desc("List revision history for a page."),
 			pID("page_id", "UUID or slugId"), pInt("limit"), pCursor(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			id, _, err := resolvePage(ctx, client, args["page_id"])
 			if err != nil {
 				return nil, err
@@ -641,7 +641,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithNumber("max_chars", mcp.Description("Max characters to return")),
 			mcp.WithNumber("offset", mcp.Description("Start position")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "history_id"); err != nil {
 				return nil, err
 			}
@@ -673,7 +673,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("get_breadcrumbs", desc("Get the ancestor path from space root to a page."),
 			pID("page_id", "UUID or slugId"), pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			id, err := requirePage(ctx, client, args)
 			if err != nil {
 				return nil, err
@@ -700,7 +700,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithString("direction", mcp.Required(), mcp.Enum("incoming", "outgoing")),
 			pInt("limit"), pCursor(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			id, err := requirePage(ctx, client, args)
 			if err != nil {
 				return nil, err
@@ -715,7 +715,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 		mcp.NewTool("get_backlinks_count", desc("Count incoming and outgoing links for a page without listing them."),
 			pID("page_id", "UUID or slugId"),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			id, err := requirePage(ctx, client, args)
 			if err != nil {
 				return nil, err
@@ -731,7 +731,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithBoolean("include_attachments", mcp.Description("Include attachments in the zip")),
 			mcp.WithString("output_path", mcp.Description("Where to write the file")),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			pageIDValue, err := client.ResolvePageID(ctx, argString(args, "page_id"))
 			if err != nil {
 				return nil, err
@@ -764,7 +764,7 @@ func registerPageTools(s *server.MCPServer, client *core.Client) {
 			mcp.WithNumber("max_nodes", mcp.Description("Max pages to include (default 200)")),
 			pVerbose(),
 		),
-		func(ctx context.Context, args map[string]any) (any, error) {
+		func(ctx context.Context, client *core.Client, args map[string]any) (any, error) {
 			if err := mustArg(args, "space_id"); err != nil {
 				return nil, err
 			}
