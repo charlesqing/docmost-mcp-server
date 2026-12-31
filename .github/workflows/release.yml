@@ -51,9 +51,23 @@ jobs:
           build_and_pack darwin arm64 "" tar
           build_and_pack windows amd64 .exe zip
 
+      - name: Extract release notes from CHANGELOG
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          # Take the tagged version's section (between its "## [x.y.z]" heading
+          # and the next heading) as the release body.
+          awk -v ver="$VERSION" '
+            /^## \[/ { if (found) exit; if (index($0, "## [" ver "]") == 1) found=1; next }
+            found { print }
+          ' CHANGELOG.md > release_notes.md
+          if [ ! -s release_notes.md ]; then
+            echo "See [CHANGELOG.md](https://github.com/charlesqing/docmost-mcp-server/blob/main/CHANGELOG.md) for details." > release_notes.md
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body_path: release_notes.md
           generate_release_notes: true
           files: |
             dist/*.tar.gz
