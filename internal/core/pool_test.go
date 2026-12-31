@@ -56,6 +56,24 @@ func TestNewPoolIsolation(t *testing.T) {
 	}
 }
 
+// Chinese account names are supported (production uses Chinese remarks); they
+// only need to survive session-file derivation and logging.
+func TestNewPoolChineseName(t *testing.T) {
+	cfg := poolCfg(t, []config.Account{
+		{Name: "张三", Token: "tok-a", Email: "a@x.com", Password: "pa"},
+	})
+	p := NewPool(cfg)
+
+	all := p.All()
+	if all[1].Name != "张三" {
+		t.Fatalf("account name = %q, want 张三", all[1].Name)
+	}
+	want := filepath.Join(filepath.Dir(cfg.SessionPath), "session-张三.json")
+	if all[1].Client.config.SessionPath != want {
+		t.Errorf("session path = %q, want %q", all[1].Client.config.SessionPath, want)
+	}
+}
+
 func TestNewPoolSessionPathOverride(t *testing.T) {
 	custom := filepath.Join(t.TempDir(), "custom-session.json")
 	cfg := poolCfg(t, []config.Account{{Token: "tok", AuthToken: "jwt", SessionPath: custom}})

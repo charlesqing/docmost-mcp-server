@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 
 	apperrors "github.com/charlesqing/docmost-mcp-server/internal/errors"
 )
@@ -331,6 +332,14 @@ func accounts() []Account {
 		}
 		if acc.Name == "" {
 			acc.Name = fmt.Sprintf("account%d", i+1)
+		}
+		// Names land in log lines and session file names (session-<name>.json):
+		// anything that breaks a file path would silently corrupt the session
+		// cache location. Non-ASCII (e.g. Chinese remarks) is fine and expected.
+		if strings.ContainsAny(acc.Name, `/\`) || acc.Name == "." || acc.Name == ".." ||
+			strings.ContainsFunc(acc.Name, unicode.IsControl) {
+			panic(apperrors.NewConfigError(
+				"DOCMOST_ACCOUNTS[%d]: invalid name %q (must not contain path separators, dot-only segments or control characters)", i, acc.Name))
 		}
 		if seenToken[acc.Token] {
 			panic(apperrors.NewConfigError("DOCMOST_ACCOUNTS[%d]: duplicate token", i))

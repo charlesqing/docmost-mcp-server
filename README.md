@@ -221,6 +221,7 @@ DOCMOST_TRANSPORT=http ./docmost-mcp-server
 Rules and behaviour:
 
 - `token` (gateway Bearer token) is required per account and must differ from `DOCMOST_HTTP_TOKEN` and from every other account token; startup fails otherwise. Credentials per account: `email`+`password` or `auth_token` (alias `authToken`).
+- `name` is a free-form label for logs and the session cache file (`session-<name>.json`) — Chinese remarks are fine (e.g. `"name":"张三"`). Names must not contain path separators (`/`, `\`), dot-only segments or control characters; startup fails otherwise. Account selection is by token, never by name.
 - Each account runs a fully isolated client: its own Docmost login session, version-probe cache, busy-window and write-verification state. Without an explicit `session_path` (alias `sessionPath`), the session cache lands at `session-<name>.json` next to the default path, so accounts never clobber each other's cached JWT.
 - Startup probes every account in the background (per-account log lines); a failing probe only warns, as with the default account.
 - Every request re-selects the account by its `Authorization: Bearer` token (constant-time compared). Keep one token per MCP client connection — a session established with one token keeps acting as that account as long as requests carry the same token. Unknown tokens get `401`.

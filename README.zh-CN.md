@@ -221,6 +221,7 @@ DOCMOST_TRANSPORT=http ./docmost-mcp-server
 规则与行为：
 
 - 每个账号必须提供 `token`（网关 Bearer token），且不得与 `DOCMOST_HTTP_TOKEN` 或其他账号 token 重复，否则启动失败。账号凭据：`email`+`password` 或 `auth_token`（别名 `authToken`）。
+- `name` 是用于日志与会话缓存文件（`session-<name>.json`）的自由标签——中文备注完全可用（如 `"name":"张三"`）。不得包含路径分隔符（`/`、`\`）、纯点段或控制字符，否则启动失败。账号选择只看 token，与 name 无关。
 - 每个账号运行完全隔离的客户端：独立的 Docmost 登录会话、版本探针缓存、busy-window 与写校验状态。未指定 `session_path`（别名 `sessionPath`）时，会话缓存落在默认路径旁的 `session-<name>.json`，各账号互不覆盖。
 - 启动时对每个账号做后台探针（逐账号日志行）；探针失败只告警，与默认账号一致。
 - 每个请求按其 `Authorization: Bearer` token 重新选择账号（恒定时间比较）。每个 MCP 客户端连接固定用一个 token——会话建立后只要请求携带相同 token，就一直以该账号身份执行。未知 token 返回 `401`。

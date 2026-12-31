@@ -196,6 +196,17 @@ func TestLoadAccounts(t *testing.T) {
 	}
 }
 
+func TestLoadAccountsChineseName(t *testing.T) {
+	env := httpEnv()
+	env["DOCMOST_ACCOUNTS"] = `[{"name":"张三","token":"tok-a","email":"a@x.com","password":"pa"},
+		{"name":"财务机器人","token":"tok-b","auth_token":"jwt-b"}]`
+	setEnv(t, env)
+	cfg := load(t)
+	if cfg.Accounts[0].Name != "张三" || cfg.Accounts[1].Name != "财务机器人" {
+		t.Fatalf("Chinese names mangled: %+v", cfg.Accounts)
+	}
+}
+
 func TestLoadAccountsAuthKeyVariants(t *testing.T) {
 	env := httpEnv()
 	env["DOCMOST_ACCOUNTS"] = `[{"token":"tok-a","authToken":"jwt"}]`
@@ -219,6 +230,9 @@ func TestLoadAccountsPanic(t *testing.T) {
 		{"dup token", `[{"token":"t1","auth_token":"j"},{"token":"t1","auth_token":"j"}]`, "duplicate token"},
 		{"dup name", `[{"token":"t1","name":"x","auth_token":"j"},{"token":"t2","name":"x","auth_token":"j"}]`, "duplicate name"},
 		{"collides with main token", `[{"token":"main-token","auth_token":"j"}]`, "collides with DOCMOST_HTTP_TOKEN"},
+		{"path separator in name", `[{"token":"t1","name":"a/b","auth_token":"j"}]`, "invalid name"},
+		{"backslash in name", `[{"token":"t1","name":"a\\b","auth_token":"j"}]`, "invalid name"},
+		{"dot-only name", `[{"token":"t1","name":"..","auth_token":"j"}]`, "invalid name"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

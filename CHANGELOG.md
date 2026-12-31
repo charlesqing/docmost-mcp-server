@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`DOCMOST_ACCOUNTS` name validation.** Account names land in log lines and the per-account session cache file (`session-<name>.json`), so a name containing `/`, `\`, a dot-only segment or control characters would silently corrupt the session cache location. Startup now fails with a clear config error. Non-ASCII names (e.g. Chinese remarks like `张三`) are explicitly supported — account selection is by token, never by name.
+
 ## [0.2.7] - 2026-12-31
 
 ### Added
