@@ -224,8 +224,12 @@
         <p>Slim list responses, compact JSON, <code>null</code>-field omission, partial reads (<code>outline</code>, <code>heading</code>, <code>max_chars</code>/<code>offset</code>) and section-level <code>edit_page</code> so you never resend the whole body.</p>
       </div>
       <div class="card"><span class="icon">🧪</span>
-        <h3>109 offline tests, live-verified</h3>
+        <h3>144 offline tests, live-verified</h3>
         <p>Full offline Go suite across config, safety, util, client, tools and transport, plus a 22-check live Streamable HTTP probe against Docmost v0.98.1 CE (including <code>format: "json"</code> round-trips), re-verified with 21/21 checks passing against v0.98.2 CE on 2026-12-28.</p>
+      </div>
+      <div class="card"><span class="icon">👥</span>
+        <h3>Multi-account gateway <span class="badge" style="font-size:11px;padding:2px 8px;vertical-align:middle">v0.2.7</span></h3>
+        <p>One HTTP endpoint fronts several Docmost identities via <code>DOCMOST_ACCOUNTS</code>: each account gets its own gateway Bearer token, isolated login session and startup probe. Pages created under a token are authored by that Docmost user — per-request account selection, constant-time compared, Chinese remarks supported.</p>
       </div>
       <div class="card"><span class="icon">🚀</span>
         <h3>Copy-and-run releases</h3>
@@ -341,7 +345,20 @@ DOCMOST_TRANSPORT=http DOCMOST_HTTP_TOKEN=$(openssl rand -hex 32) \
     </div>
     <p style="color:var(--muted);font-size:13px;margin-top:10px">Sessions are stateful: each client session gets an <code>mcp-session-id</code> header, a 30-minute idle TTL, and a <code>503</code> when the session cap (default 50) is full. <code>GET /healthz</code> is unauthenticated for liveness probes.</p>
 
-    <h3 style="margin:28px 0 12px;font-size:17px">3 · Linux service (systemd)</h3>
+    <h3 style="margin:28px 0 12px;font-size:17px">3 · Multiple Docmost accounts <span class="badge" style="font-size:11px;padding:2px 8px;vertical-align:middle">v0.2.7</span></h3>
+    <p style="color:var(--muted);font-size:14px;margin-bottom:12px">One HTTP endpoint can front <strong>several Docmost identities</strong>: each extra account gets its own gateway Bearer token, and the MCP client picks the identity per connection by presenting that token. Pages created under an account's token are authored by that Docmost user — the practical workaround for acting on behalf of another user (upstream has no admin impersonation). Requires <code>DOCMOST_HTTP_TOKEN</code>; each account runs a fully isolated login session (<code>session-&lt;name&gt;.json</code> cache) and gets its own startup probe.</p>
+    <div class="code-wrap">
+      <span class="code-label">bash (excerpt)</span>
+<pre><span class="c"># DOCMOST_ACCOUNTS: JSON array of extra identities (Chinese remarks are fine)</span>
+DOCMOST_ACCOUNTS='[
+  {"name":"alice","token":"<span class="s">gw-alice-token</span>","email":"alice@example.com","password":"her-secret"},
+  {"name":"张三","token":"<span class="s">gw-zhangsan-token</span>","auth_token":"&lt;authToken cookie&gt;"}
+]' \
+DOCMOST_TRANSPORT=http /opt/docmost-mcp/docmost-mcp-server</pre>
+    </div>
+    <p style="color:var(--muted);font-size:13px;margin-top:10px">Account selection is by token, never by <code>name</code> — the name is a free-form label for logs and the session cache file (path separators and control characters are rejected at startup; Chinese remarks like <code>张三</code> are supported). Whoever holds a gateway token acts as that account: issue one long random token per identity and keep <code>.env</code> at 0600. Full rules in the <a href="https://github.com/charlesqing/docmost-mcp-server/blob/main/README.md#multiple-docmost-accounts">README</a>.</p>
+
+    <h3 style="margin:28px 0 12px;font-size:17px">4 · Linux service (systemd)</h3>
     <p style="color:var(--muted);font-size:14px;margin-bottom:12px">A lightly hardened unit ships in the release tarball (<code>deploy/docmost-mcp-server.service</code>):</p>
     <div class="code-wrap">
       <span class="code-label">/etc/systemd/system/docmost-mcp-server.service</span>
